@@ -2,10 +2,16 @@
 
 ## 0.11.0
 
-- The menu's tables (Items, Zones, Mobs, Best sellers and Characters) have a **search** box, **sorting** both ways with an arrow on the sorted column, and **filters** on their column headings.
-- Works with **RestedXP**: items your guide still needs are held back from your totals, To vendor, To auction and the Sell button.
-- **Last loot** on the panel: what your last kill, chest, node, catch or quest was worth, coin and items together. Hover the panel to see where it came from; skinning shows on its own, named for the mob.
-- **Today** and **This session** now follow your net worth: gold and everything unsold, in real time. Loot counts as soon as it is in your bags. A `/reload` no longer starts the session over, and both are counted shortly after logging in even while some items are still loading.
+- **Last loot** on the panel: what your last kill, chest, node, catch or quest was worth, coin and items together. Hover the panel to see where it came from and what was in it; skinning shows on its own, named for the mob. A setting hides it.
+- **Today** and **This session** now follow your net worth: gold and everything unsold, in real time. Loot counts as soon as it is in your bags.
+- The **Overview** matches the panel: **Today** is your change in net worth, with coin in and out under it, and today's box shows it as **Net worth**. With **Day** chosen, the change under your net worth is counted since midnight.
+- A `/reload` no longer starts **This session** over.
+- Works with **RestedXP**: items your loaded guide still needs are held back from your totals, To vendor, To auction and the Sell button. The Items page shows the step that needs each one, and **Sell** beside it releases it. A setting turns this off.
+- **Search** in the menu's tables: Items, Zones, Mobs, Best sellers and Characters.
+- **Sort** those tables by clicking a column's heading, and click again to reverse. An arrow shows the column and the way, and your choice is saved.
+- **Filter** them from their column headings: by type or zone, or by a least amount, count or time. **Clear** takes the search and filters off.
+- The **What's new** card shows this update.
+- Fixed: sorting Zones or Mobs no longer changes which ones make the list.
 
 ## 0.10.0
 
