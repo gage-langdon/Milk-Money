@@ -1,0 +1,13 @@
+package-as: MilkMoney
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - tests
+  - README.md
+  - listing
+  - dist
+  - tools
+  - design

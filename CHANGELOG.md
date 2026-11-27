@@ -1,0 +1,82 @@
+# Changelog
+
+## 0.10.0
+
+- The menu's tables (Items, Zones, Mobs, Best sellers and Characters) have a **search** box, **sorting** both ways with an arrow on the sorted column, and **filters** on their column headings.
+- Works with **RestedXP**: items your guide still needs are held back from your totals, To vendor, To auction and the Sell button.
+- **Last loot** on the panel: what your last kill, chest, node, catch or quest was worth, coin and items together. Hover the panel to see where it came from; skinning shows on its own, named for the mob.
+- **Today** and **This session** now follow your net worth: gold and everything unsold, in real time. Loot counts as soon as it is in your bags. A `/reload` no longer starts the session over, and both are counted shortly after logging in even while some items are still loading.
+- A new menu: the pages down the left, the time range at the top of each page, and pages that scroll. Choose **This character** or **All** at the foot of the list.
+- An **Overview** page, the first one: your net worth, today, gold per hour and what you sold at a glance, today in detail, your best zones and mobs, where your gold goes, and your records. Its chart opens on **Net worth**: a line through the time chosen, with a point an hour for a day or a week, a day for 30 days or everything, and a month for everything after a year. Hover it to see what it was made of: gold, to vendor, to auction, auction pending and in mail. It can also show gold in and out, net, or gold per hour for each day.
+- The panel has a new look: a heading with how many characters it adds up, and the total on a gold-edged band.
+- Shortcuts to every page of the menu along the foot of the panel, with the number of stacks to sell. Drop an item on the Items shortcut to keep it. They replace the two buttons beside the panel.
+- A **Sell** button at vendors: one click sells every stack counted as To vendor, one at a time. Kept items, items worth more at auction and quest items stay. It sits on the game's vendor window (or on its own beside another addon's). Hover it for the list; shift-drag to move it.
+- Best sellers says where each item was sold: Auction, Vendor or Both.
+- The menu opens on the last 30 days, and remembers the time you choose.
+- A **What's new** card, once after an update (a welcome on a first install). Reopen it from the menu or with `/milk news`; a setting turns it off.
+- Copper shows only on sums under 10 silver. Amounts show as coin icons; a setting switches to letters (1g 20s).
+- Auction prices count as old after one day instead of two.
+- A button at the top right of the panel collapses it to its heading and the total.
+- The panel is narrower: as wide as its widest line.
+- The panel's look is one choice, **Normal** or **Compact**, in place of the separate scale, text size, background, money style and copper settings.
+- The one-line panel's background always reaches past its last amount.
+- **To sell** is now called **Items**, and the old Items page is gone: the auction threshold is in the settings. Keep or sell any stack from the Items page: kept stacks stay listed, with a Sell button that counts them again, and a Kept filter.
+- Items and Characters have no time range: they show what is there now.
+- Removed: item types as a setting (quest items still never count; keep single items instead), the Item types and Kept items settings pages (the menu has them), the panel's item-type view, and the Value page (the Overview's net worth chart replaces it).
+- **Zones** and **Mobs** pages: your best zones (loot, quest gold, time and gold per hour), and your best mobs and gathered nodes with the zone or dungeon where you looted them (loot, and what one kill or node is worth). Looted items count at what they would sell for. Each day keeps its 20 best zones and 50 best mobs.
+
+## 0.9.1
+
+- Auction prices from **Daylight UI**'s Auction House module too. It remembers when it saw each price, so the reminder to scan and the age limit work with it, and the totals update as soon as its prices change.
+- Automatic now takes each item's most recently updated price from all your price addons, not the first addon's.
+
+## 0.9.0
+
+- Richy Rich is now **Milk Money**. Commands are `/milk` and `/milkmoney`.
+- A **To sell** page lists the stacks counted as To vendor and To auction, each with a Keep button.
+- A pop-up when no price addon is installed, and one when the price addon hasn't scanned yet (it used to say the prices were 21 days old).
+- The panel's gold, auctions pending, mail and total are for all the ticked characters; To vendor and To auction stay this character's to-dos. Lines set apart the to-dos and Today.
+- Today counts all the ticked characters, so mailing gold to a bank alt isn't a loss.
+- The tooltip lists each character's amounts in aligned rows.
+- A pop-up to celebrate valuable pickups, and a reminder to scan the auction house when prices grow old.
+- A minimum gain before an auction is worth it: below it, a stack counts as To vendor.
+- An Items page for that and for the items and item types you keep, and a spot beside the panel to drop an item on to keep it.
+
+## 0.8.0
+
+- Spending page: where gold goes and comes from, as a ring, with gold and experience per hour played.
+- The panel can show the gain or loss of today and of this session, in green or red, white when even.
+
+## 0.7.0
+
+- Counts mailbox contents and letters on their way between your characters.
+- The panel's tooltip now lists the ticked characters and their total only.
+
+## 0.6.0
+
+- Characters are added up by server and faction.
+- The panel shows the ticked characters' total by default, and how many they are.
+- Fixed: a character's gold was saved as 0 at logout.
+- Fixed: characters could be mixed up when the game gives no realm name.
+
+## 0.5.0
+
+- Totals across characters, in the menu and optionally on each character's panel.
+
+## 0.4.0
+
+- Buttons beside the panel and on the minimap open the menu.
+
+## 0.3.0
+
+- Records liquid and predicted value over time, with a chart of both.
+- Records auction and vendor sales, with a list of best sellers by units, gold and spread.
+
+## 0.2.0
+
+- The panel now adds up your gold, items to vendor, pending auctions and items to auction.
+- Item types are a second view.
+
+## 0.1.0
+
+First version.

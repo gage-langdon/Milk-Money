@@ -1,0 +1,97 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Milk Money overview</title>
+<link rel="stylesheet" href="style.css"><script src="shell.js"></script></head>
+<body>
+<script>
+const W = 1299;
+
+// Worth over the week, as a small line beside the big number.
+const worth = [1188, 1196, 1231, 1252, 1171, 1262, 1284];
+const spark = (() => {
+  const w = 150, h = 46, lo = 1150, hi = 1300;
+  const pts = worth.map((v, i) => `${(i / (worth.length - 1) * w).toFixed(1)},${(h - (v - lo) / (hi - lo) * h).toFixed(1)}`).join(' ');
+  return `<svg width="${w}" height="${h + 4}" style="position:absolute; right:22px; top:34px; overflow:visible">
+    <polyline points="${pts}" fill="none" stroke="#f2c14e" stroke-width="2"/>
+    <circle cx="${w}" cy="${h - (1284 - lo) / (hi - lo) * h}" r="3.5" fill="#f2c14e"/></svg>`;
+})();
+
+const strip = `<div class="panel" style="left:0; top:0; width:${W}px; height:112px"><div class="strip">
+  <div class="stat big"><div class="k">Worth</div><div class="v">${m(1284 * G + 52 * S)}</div><div class="s"><span class="up">+96g</span> this week, if everything sold</div>${spark}</div>
+  <div class="stat"><div class="k">Gold</div><div class="v">${m(612 * G + 10 * S)}</div><div class="s">+48g this week</div></div>
+  <div class="stat"><div class="k">Today</div><div class="v up">${m(23 * G + 44 * S, true)}</div><div class="s">31g in, 7g out</div></div>
+  <div class="stat"><div class="k">Per hour</div><div class="v">${m(11 * G + 15 * S)}</div><div class="s">17h 55m played</div></div>
+  <div class="stat"><div class="k">Sold</div><div class="v">${m(214 * G + 30 * S)}</div><div class="s">+31g over a vendor</div></div>
+</div></div>`;
+
+// Each day: earned and spent, today picked.
+const days = [['Thu', 20, 31, 12], ['Fri', 21, 18, 4], ['Sat', 22, 52, 21], ['Sun', 23, 44, 9], ['Mon', 24, 12, 98], ['Tue', 25, 27, 6], ['Today', 26, 31, 7.6]];
+const CW = 840, PW = CW - 84, PH = 320 - 62 - 36, MAX = 100;
+let plot = '';
+for (const v of [0, 25, 50, 75, 100]) {
+  const y = PH - v / MAX * PH;
+  plot += `<div class="grid" style="top:${y}px"></div><div class="ylab" style="top:${y}px">${v}g</div>`;
+}
+const step = PW / days.length;
+days.forEach(([d, n, e, sp], i) => {
+  const x = step * i + step / 2, picked = i === days.length - 1, bw = 30;
+  const hi = picked ? 'outline:2px solid #fff5; outline-offset:1px;' : '';
+  plot += `<div class="col" style="left:${x - bw - 2}px; width:${bw}px; height:${e / MAX * PH}px; background:var(--blue); ${hi}"></div>
+    <div class="col" style="left:${x + 2}px; width:${bw}px; height:${sp / MAX * PH}px; background:var(--orange); ${hi}"></div>
+    <div class="xlab" style="left:${x}px; top:${PH + 10}px; ${picked ? 'color:var(--value)' : ''}">${d} ${n}</div>`;
+  if (picked) plot += `<div class="tag" style="left:${x}px; top:${PH - e / MAX * PH - 22}px">+23g 44s</div>`;
+});
+plot += `<div class="tag" style="left:${step * 4.5}px; top:-18px; color:var(--sub)">Riding training</div>`;
+const chart = `<div class="panel" style="left:0; top:128px; width:${CW}px; height:320px">
+  <div class="ph"><span class="t">Each day</span><span class="legend"><span><i style="background:var(--blue)"></i>Earned</span><span><i style="background:var(--orange)"></i>Spent</span></span>
+    <span class="r"><span class="seg"><span class="on">Earned and spent</span><span>Net</span><span>Worth</span><span>Per hour</span></span></span></div>
+  <div class="plot" style="left:64px; top:62px; width:${PW}px; height:${PH}px">${plot}</div></div>`;
+
+const facts = [
+  ['Earned', m(31 * G + 4 * S)], ['Played', '2h 05m'],
+  ['Spent', m(7 * G + 60 * S)], ['Per hour', m(11 * G + 15 * S)],
+  ['Net', `<span class="up">${m(23 * G + 44 * S, true)}</span>`], ['Kills', '87'],
+].map(([k, v]) => `<div class="fact"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
+const today = `<div class="panel" style="left:${CW + 16}px; top:128px; right:0; height:320px">
+  <div class="ph"><span class="t">Today</span><span class="r">Wednesday 26 Nov, so far</span></div>
+  <div class="pb"><div class="facts" style="margin-top:4px">${facts}</div>
+    <div class="split"><div class="labels"><span>From loot 58%</span><span>from sales 42%</span></div>
+      <div class="bar2"><div style="width:58%; background:var(--gold)"></div><div style="flex:1; background:var(--blue)"></div></div></div>
+    <div class="split" style="margin-top:12px"><div class="labels"><span>Sold at auction 71%</span><span>to a vendor 29%</span></div>
+      <div class="bar2"><div style="width:71%; background:var(--blue)"></div><div style="flex:1; background:var(--orange)"></div></div></div>
+    <div class="links"><div class="link">Spending</div><div class="link">Where it pays</div></div></div></div>`;
+
+const third = (W - 32) / 3, row3 = 464;
+const zones = `<div class="panel" style="left:0; top:${row3}px; width:${third}px; height:330px">
+  <div class="ph"><span class="t">Best zones</span><span class="r">gold an hour</span></div><div class="pb">${ranked([
+    ['Arathi Highlands', m(52 * G), 52, '3h 12m'], ['Stranglethorn Vale', m(41 * G), 41, '5h 40m'], ['Desolace', m(33 * G), 33, '2h 10m'],
+    ['Alterac Mountains', m(28 * G), 28, '1h 05m'], ['Wetlands', m(19 * G), 19, '4h 02m'], ['Thousand Needles', m(12 * G), 12, '1h 20m'],
+  ], 'var(--gold)', 'and 8 more zones')}</div></div>`;
+const mobs = `<div class="panel" style="left:${third + 16}px; top:${row3}px; width:${third}px; height:330px">
+  <div class="ph"><span class="t">Best mobs</span><span class="r">worth each</span></div><div class="pb">${ranked([
+    ['Boulderfist Ogre', m(112 * S), 112, '×48'], ['Mithril Deposit', m(98 * S), 98, '×21'], ['Kolkar Centaur', m(61 * S), 61, '×112'],
+    ['Syndicate Highwayman', m(54 * S), 54, '×64'], ['Purple Lotus', m(47 * S), 47, '×18'], ['Witherbark Troll', m(39 * S), 39, '×77'],
+  ], 'var(--blue)', 'and 44 more mobs and nodes')}</div></div>`;
+const spent = `<div class="panel" style="left:${2 * third + 32}px; top:${row3}px; width:${third}px; height:330px">
+  <div class="ph"><span class="t">Where gold goes</span><span class="r">${m(168 * G + 50 * S)} spent</span></div><div class="pb">${ranked([
+    ['Training', m(90 * G), 90], ['Auction purchases', m(38 * G), 38], ['Repairs', m(21 * G), 21],
+    ['Flights', m(9 * G + 40 * S), 9.4], ['Deposits and postage', m(6 * G + 10 * S), 6.1], ['Vendor purchases', m(4 * G), 4],
+  ], 'var(--orange)', 'Gold moved between your own characters is not counted')}</div></div>`;
+
+const recs = [
+  [icon('#f6d36b', '#8a5a12'), 'Best day', `<span class="up">${m(52 * G + 31 * S, true)}</span>`, 'Sat 22 Nov, Arathi Highlands'],
+  [icon('#7fb3e8', '#1f3d6b'), 'Most an hour', m(52 * G + 10 * S) + ' an hour', 'Arathi Highlands, 3h 12m'],
+  [icon('#b98a5a', '#4a2e16'), 'Best mob', 'Boulderfist Ogre', '1g 12s a kill, 48 looted'],
+  [icon('#c9d3dc', '#5a6470'), 'Best seller', 'Mithril Bar', '80 sold for 61g 20s'],
+  [icon('#ffe08a', '#a06a0a'), 'Biggest pickup', m(4 * G + 80 * S), 'Stranglethorn Vale'],
+  [icon('#d76b4a', '#5c1d10'), 'Biggest cost', 'Riding training', '−90g, Mon 24 Nov'],
+];
+const half = (W - 16) / 2;
+const records = `<div class="panel" style="left:0; top:${row3 + 346}px; width:${W}px; height:250px">
+  <div class="ph"><span class="t">Records</span><span class="h">this week</span></div>
+  <div class="pb" style="display:grid; grid-template-columns:1fr 1fr; column-gap:40px">${recs.map(([i, k, v, w]) =>
+    `<div class="rec">${i}<div><div class="k">${k}</div><div class="v">${v}</div></div><div class="w">${w}</div></div>`).join('')}</div></div>`;
+
+shell('overview', 'Overview', 'How your gold is doing, this week, for all your characters.', 'Week',
+  strip + chart + today + zones + mobs + spent + records);
+</script>
+</body></html>

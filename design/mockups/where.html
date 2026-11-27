@@ -1,0 +1,75 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Milk Money where it pays</title>
+<link rel="stylesheet" href="style.css"><script src="shell.js"></script></head>
+<body>
+<script>
+const W = 1299;
+const money = v => m(Math.round(v * G));
+
+const strip = `<div class="panel" style="left:0; top:0; width:${W}px; height:112px"><div class="strip">
+  <div class="stat big"><div class="k">Made from loot and quests</div><div class="v">${m(352 * G + 40 * S)}</div>
+    <div style="display:flex; align-items:center; gap:14px; margin-top:8px"><div class="bar2" style="display:flex; gap:2px; height:6px; width:130px; flex:none"><div style="width:34%; background:var(--gold)"></div><div style="width:48%; background:var(--blue)"></div><div style="flex:1; background:var(--orange)"></div></div>
+    <div class="legend" style="white-space:nowrap; gap:10px"><span><i style="background:var(--gold)"></i>coin</span><span><i style="background:var(--blue)"></i>items</span><span><i style="background:var(--orange)"></i>quests</span></div></div></div>
+  <div class="stat"><div class="k">Per hour</div><div class="v">${m(19 * G + 40 * S)}</div><div class="s">17h 55m played</div></div>
+  <div class="stat"><div class="k">Coin looted</div><div class="v">${m(118 * G + 6 * S)}</div><div class="s">919 kills</div></div>
+  <div class="stat"><div class="k">Items looted</div><div class="v">${m(170 * G + 34 * S)}</div><div class="s">1,240 items, at sale value</div></div>
+  <div class="stat"><div class="k">Quest gold</div><div class="v">${m(64 * G)}</div><div class="s">82 quests</div></div>
+</div></div>`;
+
+const zones = [
+  ['Arathi Highlands', '3h 12m', 61, 98.2, 8, 167.2, 52.3],
+  ['Stranglethorn Vale', '5h 40m', 70, 141, 21.5, 232.5, 41.0],
+  ['Desolace', '2h 10m', 22, 40, 9.5, 71.5, 33.0],
+  ['Alterac Mountains', '1h 05m', 12, 16.3, 2, 30.3, 28.0],
+  ['Wetlands', '4h 02m', 28, 31, 17.6, 76.6, 19.0],
+  ['Thousand Needles', '1h 20m', 6, 8, 2, 16, 12.0],
+  ['Hillsbrad Foothills', '0h 50m', 3.1, 4, 2.6, 9.7, 11.6],
+  ['Badlands', '0h 32m', 2, 3.2, 0, 5.2, 9.8],
+  ['Orgrimmar', '2h 11m', 0.2, 0, 1.4, 1.6, 0.7],
+  ['Undercity', '0h 40m', 0, 0, 0.6, 0.6, 0.9],
+  ['Shimmering Flats', '0h 18m', 1.1, 0.6, 0, 1.7, null],
+];
+let rows = `<tr><th style="padding-left:16px">Zone</th><th>Time</th><th>Coin</th><th>Items</th><th>Quests</th><th>Total</th><th class="sorted" style="text-align:left; padding-left:30px">Gold an hour &#9662;</th></tr>`;
+zones.forEach(([n, t, c, i, q, tot, ph], k) => {
+  rows += `<tr class="${k === 0 ? 'sel' : ''}"><td class="name" style="padding-left:16px"><span class="rank">${k + 1}</span>${n}</td><td>${t}</td><td>${money(c)}</td><td>${money(i)}</td><td>${money(q)}</td><td>${money(tot)}</td>
+    <td style="text-align:left; padding-left:30px; width:300px">${ph == null ? '<span style="color:var(--sub)">under 20 minutes</span>' :
+      `<span class="bar" style="width:${ph / 52.3 * 170}px"></span>${money(ph)}`}</td></tr>`;
+});
+const table = `<div class="panel" style="left:0; top:128px; width:${W}px; height:500px">
+  <div class="ph"><span class="t">Best zones</span><span class="h">Click a zone to see it, a heading to sort</span>
+    <span class="r"><span class="seg"><span class="on">Zones</span><span>Mobs and nodes</span></span></span></div>
+  <table class="t">${rows}</table>
+  <div class="more" style="position:absolute; left:16px; bottom:12px">14 zones this week. Each day keeps your 20 best.</div></div>`;
+
+const facts = [
+  ['Time', '3h 12m'], ['Per hour', `<span style="color:var(--gold)">${m(52 * G + 30 * S)}</span>`],
+  ['Coin', m(61 * G)], ['Kills', '214'],
+  ['Items', m(98 * G + 20 * S)], ['Items looted', '388'],
+  ['Quests', m(8 * G)], ['Your average', m(19 * G + 40 * S) + ' an hour'],
+].map(([k, v]) => `<div class="fact"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
+const days = [['Sat 22', 47], ['Sun 23', 55], ['Wed 26', 53]];
+let d = '';
+days.forEach(([lab, v], i) => {
+  const x = 10 + i * 96, h = v / 60 * 60;
+  d += `<div class="col" style="left:${x}px; bottom:20px; width:62px; height:${h}px; background:var(--gold)"></div>
+        <div class="tag" style="left:${x + 31}px; bottom:${24 + h}px">${v}g</div>
+        <div class="xlab" style="left:${x + 31}px; bottom:0">${lab}</div>`;
+});
+d += `<div style="position:absolute; left:0; right:0; bottom:${20 + 19.4}px; border-top:1px dashed var(--sub)"></div>
+      <div style="position:absolute; right:0; bottom:${24 + 19.4}px; font-size:12px; color:var(--sub)">your average</div>`;
+const half = (W - 16) / 2;
+const detail = `<div class="panel" style="left:0; top:644px; width:${half}px; height:360px">
+  <div class="ph"><span class="t">Arathi Highlands</span><span class="r">1st of 14 zones</span></div>
+  <div class="pb"><div class="facts" style="margin-top:4px">${facts}</div>
+    <div style="margin-top:20px; font-size:12px; color:var(--sub); text-transform:uppercase; letter-spacing:1.4px">Each day here, gold an hour</div>
+    <div style="position:relative; height:100px; margin-top:8px">${d}</div></div></div>`;
+const mobs = `<div class="panel" style="left:${half + 16}px; top:644px; width:${half}px; height:360px">
+  <div class="ph"><span class="t">Best mobs here</span><span class="r">worth each</span></div><div class="pb">${ranked([
+    ['Boulderfist Ogre', m(112 * S), 112, '×48'], ['Boulderfist Magus', m(84 * S), 84, '×22'], ['Mithril Deposit', m(98 * S), 98, '×6'],
+    ['Witherbark Troll', m(39 * S), 39, '×77'], ['Highland Thrasher', m(21 * S), 21, '×31'],
+  ], 'var(--blue)', '')}</div></div>`;
+
+shell('where', 'Where it pays', 'Where you make your gold: loot and quest gold by zone, and loot by mob or node.', 'Week',
+  strip + table + detail + mobs);
+</script>
+</body></html>

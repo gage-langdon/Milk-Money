@@ -1,0 +1,127 @@
+/* Milk Money window mockups. Everything here is something a WoW frame can draw: flat colour textures, 1px
+   borders, text, bars and item icons. Sizes are in pixels at 1.6x the in-game window (1000 x 600 there). */
+:root {
+  --bg: #0b0b0c;
+  --frame: #3b352b;
+  --card: #111113;
+  --card-edge: #2e2a24;
+  --card-top: #1a1917;
+  --gold: #f2c14e;
+  --label: #d4a23a;
+  --value: #efefea;
+  --text: #cfcfc8;
+  --sub: #8a8a84;
+  --off: #55554f;
+  --blue: #3987e5;
+  --orange: #d95926;
+  --good: #5fbf4a;
+  --bad: #e0574a;
+  --tab: #1b1a18;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1600px; height: 960px; background: #000; overflow: hidden; }
+body { font-family: "Friz Quadrata TT", "Palatino Linotype", Georgia, serif; color: var(--text); letter-spacing: 0.3px; }
+
+.window { position: absolute; inset: 0; background: var(--bg); border: 2px solid var(--frame);
+  box-shadow: inset 0 0 0 1px #000, inset 0 0 0 3px #1e1b16; }
+.titlebar { height: 44px; display: flex; align-items: center; justify-content: center; position: relative;
+  background: linear-gradient(#1d1b17, #121110); border-bottom: 1px solid var(--frame); }
+.titlebar h1 { font-size: 19px; font-weight: normal; color: var(--gold); letter-spacing: 1px; }
+.titlebar .buttons { position: absolute; right: 8px; top: 7px; display: flex; gap: 6px; }
+.titlebar .buttons span { width: 30px; height: 30px; display: grid; place-items: center; font-size: 17px;
+  border: 1px solid var(--frame); background: #221f1a; color: var(--gold); }
+.titlebar .buttons span.close { background: #6d1410; color: #ffd9c9; border-color: #8f2a1e; }
+.titlebar .who { position: absolute; left: 20px; font-size: 14px; color: var(--sub); }
+
+.inner { position: absolute; left: 16px; right: 16px; top: 58px; bottom: 16px; }
+
+/* tabs on the left, the shared filters on the right */
+.bar { display: flex; align-items: center; justify-content: space-between; height: 34px; }
+.tabs, .chips { display: flex; gap: 6px; }
+.tab { height: 32px; padding: 0 18px; display: grid; place-items: center; font-size: 15px; color: var(--label);
+  background: var(--tab); border: 1px solid var(--card-edge); }
+.tab.on { color: var(--value); background: linear-gradient(#3a3220, #221d14); border-color: #7a6232;
+  box-shadow: inset 0 -2px 0 var(--gold); }
+.chip { height: 28px; padding: 0 12px; display: grid; place-items: center; font-size: 13px; color: var(--sub);
+  border: 1px solid var(--card-edge); background: #141412; }
+.chip.on { color: var(--value); border-color: #7a6232; box-shadow: inset 0 -2px 0 var(--gold); }
+.range { font-size: 14px; color: var(--sub); margin-left: 14px; align-self: center; }
+.range b { color: var(--label); font-weight: normal; margin-right: 8px; }
+
+.card { position: absolute; background: var(--card); border: 1px solid var(--card-edge);
+  box-shadow: inset 0 1px 0 #1f1d1a; padding: 14px 16px; }
+.card h2 { font-size: 17px; font-weight: normal; color: var(--gold); letter-spacing: 0.6px; display: flex; align-items: baseline; gap: 14px; }
+.card h2 small { font-size: 13px; color: var(--sub); letter-spacing: 0.3px; }
+
+/* the row of headline numbers */
+.tiles { position: absolute; top: 48px; left: 0; right: 0; display: grid; grid-template-columns: repeat(7, 1fr); gap: 12px; }
+.tilebox { background: var(--card); border: 1px solid var(--card-edge); padding: 10px 12px 11px; height: 82px; }
+.tilebox .k { font-size: 13px; color: var(--label); }
+.tilebox .v { font-size: 22px; color: var(--value); margin-top: 3px; white-space: nowrap; }
+.tilebox .s { font-size: 12.5px; color: var(--sub); margin-top: 4px; white-space: nowrap; }
+.tilebox.hero { border-color: #7a6232; background: linear-gradient(#1b1710, #111113); }
+.tilebox.hero .v { color: var(--gold); }
+
+.g { color: #ffd34d; } .s-c { color: #c9cbd3; } .c { color: #e8a060; }
+.up { color: var(--good); } .down { color: var(--bad); }
+.money .u { font-size: 0.68em; margin: 0 4px 0 1px; }
+
+/* small segmented tabs inside a card */
+.seg { display: flex; gap: 6px; margin-left: auto; }
+.seg span { height: 26px; padding: 0 14px; display: grid; place-items: center; font-size: 13.5px; color: var(--label);
+  border: 1px solid var(--card-edge); background: var(--tab); }
+.seg span.on { color: var(--value); border-color: #7a6232; background: linear-gradient(#3a3220, #221d14); }
+
+/* lists: a name, a value, a thin bar under them */
+.list { margin-top: 10px; }
+.row { position: relative; padding: 6px 0 9px; }
+.row .n { font-size: 14.5px; color: var(--value); }
+.row .r { position: absolute; right: 0; top: 7px; font-size: 13.5px; color: var(--text); }
+.row .r small { color: var(--sub); font-size: 12px; margin-left: 6px; }
+.row .track { height: 4px; margin-top: 5px; background: #1d1c1a; }
+.row .fill { height: 4px; background: var(--gold); }
+.row .fill.blue { background: var(--blue); } .row .fill.orange { background: var(--orange); }
+.more { font-size: 13px; color: var(--sub); margin-top: 6px; }
+
+/* records: an icon, a label, the record and a line under it */
+.records { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; margin-top: 14px; }
+.rec { display: grid; grid-template-columns: 44px 1fr; gap: 10px; align-items: start; }
+.icon { width: 44px; height: 44px; border: 1px solid #000; box-shadow: 0 0 0 1px #4a4232; position: relative; overflow: hidden; }
+.icon::after { content: ""; position: absolute; inset: 0; background: linear-gradient(135deg, rgba(255,255,255,.25), transparent 45%, rgba(0,0,0,.35)); }
+.rec .k { font-size: 13px; color: var(--label); }
+.rec .v { font-size: 15px; color: var(--value); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rec .s { font-size: 12px; color: var(--sub); margin-top: 2px; }
+
+/* detail grid: label left, value right, two columns */
+.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 9px 28px; margin-top: 16px; }
+.fact { display: flex; justify-content: space-between; font-size: 14px; }
+.fact .k { color: var(--label); } .fact .v { color: var(--value); }
+.split { margin-top: 20px; }
+.split .labels { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--sub); }
+.split .bar2 { display: flex; height: 7px; margin-top: 6px; gap: 2px; }
+.btns { position: absolute; left: 16px; right: 16px; bottom: 14px; display: flex; gap: 12px; }
+.btn { flex: 1; height: 30px; display: grid; place-items: center; font-size: 14px; color: var(--gold);
+  background: linear-gradient(#5a1712, #3a0d0a); border: 1px solid #8f3a22; }
+
+/* charts */
+.plot { position: absolute; left: 64px; right: 18px; top: 58px; bottom: 34px; }
+.grid { position: absolute; left: 0; right: 0; border-top: 1px solid #23221f; }
+.ylab { position: absolute; left: -54px; width: 46px; text-align: right; font-size: 12.5px; color: var(--sub); transform: translateY(-50%); }
+.xlab { position: absolute; bottom: -24px; font-size: 12.5px; color: var(--sub); transform: translateX(-50%); white-space: nowrap; }
+.col { position: absolute; bottom: 0; }
+.tag { position: absolute; font-size: 13px; color: var(--value); white-space: nowrap; transform: translateX(-50%); }
+.legend { display: flex; gap: 18px; font-size: 13px; color: var(--text); }
+.legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
+
+.foot { position: absolute; left: 0; right: 0; bottom: -2px; font-size: 12.5px; color: var(--sub); display: flex; justify-content: space-between; }
+
+table.t { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+table.t th { font-weight: normal; color: var(--label); font-size: 13px; text-align: right; padding: 0 8px 8px; border-bottom: 1px solid #23221f; }
+table.t th:first-child, table.t td:first-child { text-align: left; }
+table.t th.sorted { color: var(--value); }
+table.t td { text-align: right; padding: 7px 8px; color: var(--text); border-bottom: 1px solid #191816; white-space: nowrap; }
+table.t td.name { color: var(--value); }
+table.t tr.sel td { background: #1d1910; }
+table.t tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
+table.t .rank { color: var(--sub); display: inline-block; width: 24px; }
+table.t .bar { display: inline-block; height: 6px; background: var(--gold); vertical-align: middle; margin-right: 8px; }

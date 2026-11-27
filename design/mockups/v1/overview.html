@@ -1,0 +1,141 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Milk Money overview</title>
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<div class="window">
+  <div class="titlebar"><span class="who">All ticked characters · US PvE Horde</span><h1>Milk Money</h1>
+    <div class="buttons"><span>&#9881;</span><span class="close">&#10005;</span></div></div>
+  <div class="inner">
+    <div class="bar">
+      <div class="tabs"><div class="tab on">Overview</div><div class="tab">Value</div><div class="tab">Where it pays</div>
+        <div class="tab">Spending</div><div class="tab">Best sellers</div><div class="tab">To sell</div><div class="tab">Items</div><div class="tab">Characters</div></div>
+      <div class="chips"><div class="chip">Day</div><div class="chip on">Week</div><div class="chip">30 days</div><div class="chip">All</div>
+        <div class="range"><b>This week</b>20 Nov to 26 Nov</div></div>
+    </div>
+
+    <div class="tiles" id="tiles"></div>
+
+    <div class="card" style="top:144px; left:0; width:1150px; height:330px">
+      <h2>Each day <span class="legend" style="margin-left:6px"><span><i style="background:var(--blue)"></i>Earned</span><span><i style="background:var(--orange)"></i>Spent</span></span> <small>Hover a day to see it</small>
+        <div class="seg"><span class="on">Earned and spent</span><span>Net</span><span>Worth</span><span>Per hour</span></div></h2>
+      <div class="plot" id="plot"></div>
+    </div>
+
+    <div class="card" style="top:144px; left:1162px; right:0; height:330px">
+      <h2>Today <small style="margin-left:auto">Wednesday 26 Nov, so far</small></h2>
+      <div class="facts" id="facts"></div>
+      <div class="split"><div class="labels"><span>From loot 58%</span><span>from sales 42%</span></div>
+        <div class="bar2"><div style="width:58%; background:var(--gold)"></div><div style="flex:1; background:var(--blue)"></div></div></div>
+      <div class="split" style="margin-top:14px"><div class="labels"><span>Sold at auction 71%</span><span>to a vendor 29%</span></div>
+        <div class="bar2"><div style="width:71%; background:var(--blue)"></div><div style="flex:1; background:var(--orange)"></div></div></div>
+      <div class="btns"><div class="btn">Open in Spending</div><div class="btn">Where it pays</div></div>
+    </div>
+
+    <div class="card" style="top:488px; left:0; width:520px; bottom:24px">
+      <h2>Records <small>This week</small></h2>
+      <div class="records" id="records"></div>
+    </div>
+    <div class="card" style="top:488px; left:532px; width:336px; bottom:24px">
+      <h2>Best zones <small style="margin-left:auto">gold an hour</small></h2>
+      <div class="list" id="zones"></div>
+    </div>
+    <div class="card" style="top:488px; left:880px; width:336px; bottom:24px">
+      <h2>Best mobs <small style="margin-left:auto">worth each</small></h2>
+      <div class="list" id="mobs"></div>
+    </div>
+    <div class="card" style="top:488px; left:1228px; right:0; bottom:24px">
+      <h2>Where gold goes <small style="margin-left:auto">spent</small></h2>
+      <div class="list" id="spent"></div>
+    </div>
+
+    <div class="foot"><span>Auction prices from Auctionator and Daylight UI, newest 2 h old. Values are estimates.</span>
+      <span>Gold moved between your own characters is not counted.</span></div>
+  </div>
+</div>
+<script>
+// Money as the game writes it: 1g 20s 5c, each unit in its coin colour.
+function m(copper, sign) {
+  const neg = copper < 0; copper = Math.abs(Math.round(copper));
+  const g = Math.floor(copper / 10000), s = Math.floor(copper / 100) % 100, c = copper % 100;
+  let out = [];
+  if (g) out.push(`${g.toLocaleString('en-US')}<span class="u g">g</span>`);
+  if (s || (g && !c && false)) out.push(`${s}<span class="u s-c">s</span>`);
+  if (!g && (c || !s)) out.push(`${c}<span class="u c">c</span>`);
+  const pre = sign ? (neg ? '−' : '+') : (neg ? '−' : '');
+  return `<span class="money">${pre}${out.join('')}</span>`;
+}
+const G = 10000, S = 100;
+
+document.getElementById('tiles').innerHTML = [
+  ['Worth', m(1284 * G + 52 * S), '4 characters, everything sold', 'hero'],
+  ['Gold', m(612 * G + 10 * S), '+48g this week'],
+  ['Today', `<span class="up">${m(23 * G + 44 * S, true)}</span>`, 'earned 31g, spent 7g'],
+  ['Per hour', m(11 * G + 15 * S), '17h 55m played this week'],
+  ['Best zone', 'Arathi Highlands', '52g an hour'],
+  ['Best mob', 'Boulderfist Ogre', '1g 12s a kill'],
+  ['Sold', m(214 * G + 30 * S), '62 items, +31g over a vendor'],
+].map(([k, v, s, cls]) => `<div class="tilebox ${cls || ''}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+
+// The chart: earned and spent per day, today picked.
+const days = [['Thu', 31, 12], ['Fri', 18, 4], ['Sat', 52, 21], ['Sun', 44, 9], ['Mon', 12, 98], ['Tue', 27, 6], ['Today', 31, 7.6]];
+const plot = document.getElementById('plot');
+const W = 1150 - 64 - 18, H = 330 - 58 - 34, MAX = 100;
+let html = '';
+for (const v of [0, 25, 50, 75, 100]) {
+  const y = H - v / MAX * H;
+  html += `<div class="grid" style="top:${y}px"></div><div class="ylab" style="top:${y}px">${v}g</div>`;
+}
+const step = W / days.length;
+days.forEach(([d, e, sp], i) => {
+  const x = step * i + step / 2, picked = i === days.length - 1;
+  const bw = 36;
+  html += `<div class="col" style="left:${x - bw - 3}px; width:${bw}px; height:${e / MAX * H}px; background:var(--blue); ${picked ? 'box-shadow:0 0 0 2px #fff6;' : ''}"></div>`;
+  html += `<div class="col" style="left:${x + 3}px; width:${bw}px; height:${sp / MAX * H}px; background:var(--orange); ${picked ? 'box-shadow:0 0 0 2px #fff6;' : ''}"></div>`;
+  html += `<div class="xlab" style="left:${x}px; ${picked ? 'color:var(--value)' : ''}">${d} ${picked ? '26' : 20 + i}</div>`;
+  if (picked) html += `<div class="tag" style="left:${x}px; top:${H - e / MAX * H - 24}px">+23g 44s</div>`;
+});
+html += `<div class="tag" style="left:${step * 4.5}px; top:${H - 98 / MAX * H - 24}px; color:var(--sub)">Riding training</div>`;
+plot.innerHTML = html;
+
+document.getElementById('facts').innerHTML = [
+  ['Earned', m(31 * G + 4 * S)], ['Played', '2h 05m'],
+  ['Spent', m(7 * G + 60 * S)], ['Per hour', m(11 * G + 15 * S)],
+  ['Net', `<span class="up">${m(23 * G + 44 * S, true)}</span>`], ['Looted', '64 items'],
+  ['Best zone', 'Arathi'], ['Kills', '87'],
+].map(([k, v]) => `<div class="fact"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
+
+const icon = (a, b) => `<div class="icon" style="background:linear-gradient(160deg, ${a}, ${b})"></div>`;
+document.getElementById('records').innerHTML = [
+  [icon('#f6d36b', '#8a5a12'), 'Best day', `<span class="up">${m(52 * G + 31 * S, true)}</span>`, 'Sat 22 Nov, in Arathi'],
+  [icon('#7fb3e8', '#1f3d6b'), 'Most an hour', m(52 * G + 10 * S) + ' an hour', 'Arathi Highlands, 3h 12m'],
+  [icon('#b98a5a', '#4a2e16'), 'Best mob', 'Boulderfist Ogre', '1g 12s a kill, 48 looted'],
+  [icon('#c9d3dc', '#5a6470'), 'Best seller', 'Mithril Bar', '80 sold for 61g 20s'],
+  [icon('#e9e4d8', '#7c6a4a'), 'Best over vendor', 'Wool Cloth', '+31g at auction'],
+  [icon('#d76b4a', '#5c1d10'), 'Biggest cost', 'Riding training', '−90g, Monday 24 Nov'],
+  [icon('#9bd36b', '#2f5a16'), 'Most looted', 'Kolkar Centaur', '112 looted, 68g'],
+  [icon('#ffe08a', '#a06a0a'), 'Biggest pickup', m(4 * G + 80 * S), 'Stranglethorn Vale'],
+].map(([i, k, v, s]) => `<div class="rec">${i}<div><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div></div>`).join('');
+
+function list(id, rows, cls, more) {
+  const top = Math.max(...rows.map(r => r[2]));
+  document.getElementById(id).innerHTML = rows.map(([n, r, v, sub]) =>
+    `<div class="row"><div class="n">${n}</div><div class="r">${r}${sub ? `<small>${sub}</small>` : ''}</div>
+     <div class="track"><div class="fill ${cls}" style="width:${v / top * 100}%"></div></div></div>`).join('') +
+    `<div class="more">${more}</div>`;
+}
+list('zones', [
+  ['Arathi Highlands', m(52 * G), 52, '3h 12m'], ['Stranglethorn Vale', m(41 * G), 41, '5h 40m'],
+  ['Desolace', m(33 * G), 33, '2h 10m'], ['Alterac Mountains', m(28 * G), 28, '1h 05m'],
+  ['Wetlands', m(19 * G), 19, '4h 02m'], ['Thousand Needles', m(12 * G), 12, '1h 20m'],
+], '', 'and 8 more zones');
+list('mobs', [
+  ['Boulderfist Ogre', m(112 * S), 112, '×48'], ['Mithril Deposit', m(98 * S), 98, '×21'],
+  ['Kolkar Centaur', m(61 * S), 61, '×112'], ['Syndicate Highwayman', m(54 * S), 54, '×64'],
+  ['Purple Lotus', m(47 * S), 47, '×18'], ['Witherbark Troll', m(39 * S), 39, '×77'],
+], 'blue', 'and 44 more mobs and nodes');
+list('spent', [
+  ['Training', m(90 * G), 90], ['Auction purchases', m(38 * G), 38], ['Repairs', m(21 * G), 21],
+  ['Flights', m(9 * G + 40 * S), 9.4], ['Deposits and postage', m(6 * G + 10 * S), 6.1], ['Vendor purchases', m(4 * G), 4],
+], 'orange', 'Total ' + m(168 * G + 50 * S));
+</script>
+</body></html>

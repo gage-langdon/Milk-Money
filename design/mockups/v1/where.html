@@ -1,0 +1,115 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Milk Money where it pays</title>
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<div class="window">
+  <div class="titlebar"><span class="who">All ticked characters · US PvE Horde</span><h1>Milk Money</h1>
+    <div class="buttons"><span>&#9881;</span><span class="close">&#10005;</span></div></div>
+  <div class="inner">
+    <div class="bar">
+      <div class="tabs"><div class="tab">Overview</div><div class="tab">Value</div><div class="tab on">Where it pays</div>
+        <div class="tab">Spending</div><div class="tab">Best sellers</div><div class="tab">To sell</div><div class="tab">Items</div><div class="tab">Characters</div></div>
+      <div class="chips"><div class="chip">Day</div><div class="chip on">Week</div><div class="chip">30 days</div><div class="chip">All</div>
+        <div class="range"><b>This week</b>20 Nov to 26 Nov</div></div>
+    </div>
+
+    <div class="tiles" id="tiles"></div>
+
+    <div class="card" style="top:144px; left:0; width:1000px; bottom:24px">
+      <h2>Best zones <small>Click a zone to see it, a heading to sort</small>
+        <div class="seg"><span class="on">Zones</span><span>Mobs and nodes</span></div></h2>
+      <table class="t" id="zones"></table>
+      <div class="more" style="position:absolute; left:16px; bottom:12px">14 zones this week. Each day keeps your 20 best.</div>
+    </div>
+
+    <div class="card" style="top:144px; left:1012px; right:0; height:420px">
+      <h2>Arathi Highlands <small style="margin-left:auto">#1 of 14 zones</small></h2>
+      <div class="facts" id="facts"></div>
+      <div class="split"><div class="labels"><span>Coin 37%</span><span>items 58%</span><span>quests 5%</span></div>
+        <div class="bar2"><div style="width:37%; background:var(--gold)"></div><div style="width:58%; background:var(--blue)"></div><div style="flex:1; background:var(--orange)"></div></div></div>
+      <div style="margin-top:20px; font-size:13px; color:var(--label)">Each day here <span style="color:var(--sub); margin-left:8px">gold an hour</span></div>
+      <div id="days" style="position:relative; height:96px; margin-top:8px"></div>
+      <div class="btns"><div class="btn">Show on map</div><div class="btn">Its mobs</div></div>
+    </div>
+
+    <div class="card" style="top:576px; left:1012px; right:0; bottom:24px">
+      <h2>Best mobs <small style="margin-left:auto">worth each</small></h2>
+      <div class="list" id="mobs"></div>
+    </div>
+
+    <div class="foot"><span>Items count at what they would sell for, auction or vendor, by your price settings.</span>
+      <span>Skinning a corpse adds its leather to the mob, not another kill.</span></div>
+  </div>
+</div>
+<script>
+function m(copper, sign) {
+  const neg = copper < 0; copper = Math.abs(Math.round(copper));
+  const g = Math.floor(copper / 10000), s = Math.floor(copper / 100) % 100, c = copper % 100;
+  let out = [];
+  if (g) out.push(`${g.toLocaleString('en-US')}<span class="u g">g</span>`);
+  if (s) out.push(`${s}<span class="u s-c">s</span>`);
+  if (!g && (c || !s)) out.push(`${c}<span class="u c">c</span>`);
+  return `<span class="money">${sign ? (neg ? '−' : '+') : ''}${out.join('')}</span>`;
+}
+const G = 10000, S = 100;
+
+document.getElementById('tiles').innerHTML = [
+  ['Made here', m(352 * G + 40 * S), 'loot and quests, this week', 'hero'],
+  ['Per hour', m(19 * G + 40 * S), 'over 17h 55m played'],
+  ['Coin looted', m(118 * G + 6 * S), '919 kills'],
+  ['Items looted', m(170 * G + 34 * S), '1,240 items at sale value'],
+  ['Quest gold', m(64 * G), '82 quests'],
+  ['Best zone', 'Arathi Highlands', '52g an hour'],
+  ['Best mob', 'Boulderfist Ogre', '1g 12s a kill'],
+].map(([k, v, s, cls]) => `<div class="tilebox ${cls || ''}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+
+const zones = [
+  ['Arathi Highlands', '3h 12m', 61, 98.2, 8, 167.2, 52.3],
+  ['Stranglethorn Vale', '5h 40m', 70, 141, 21.5, 232.5, 41.0],
+  ['Desolace', '2h 10m', 22, 40, 9.5, 71.5, 33.0],
+  ['Alterac Mountains', '1h 05m', 12, 16.3, 2, 30.3, 28.0],
+  ['Wetlands', '4h 02m', 28, 31, 17.6, 76.6, 19.0],
+  ['Thousand Needles', '1h 20m', 6, 8, 2, 16, 12.0],
+  ['Hillsbrad Foothills', '0h 50m', 3.1, 4, 2.6, 9.7, 11.6],
+  ['Badlands', '0h 32m', 2, 3.2, 0, 5.2, 9.8],
+  ['Orgrimmar', '2h 11m', 0.2, 0, 1.4, 1.6, 0.7],
+  ['Undercity', '0h 40m', 0, 0, 0.6, 0.6, 0.9],
+  ['Shimmering Flats', '0h 18m', 1.1, 0.6, 0, 1.7, null],
+];
+const best = 52.3;
+const money = v => m(Math.round(v * G));
+let rows = `<tr><th>Zone</th><th>Time</th><th>Coin</th><th>Items</th><th>Quests</th><th>Total</th><th class="sorted" style="text-align:left; padding-left:24px">Gold an hour &#9662;</th></tr>`;
+zones.forEach(([n, t, c, i, q, tot, ph], k) => {
+  rows += `<tr class="${k === 0 ? 'sel' : ''}"><td class="name"><span class="rank">${k + 1}</span>${n}</td><td>${t}</td><td>${money(c)}</td><td>${money(i)}</td><td>${money(q)}</td><td>${money(tot)}</td>
+    <td style="text-align:left; padding-left:24px; width:250px">${ph == null ? '<span style="color:var(--sub)">under 20 min</span>' :
+      `<span class="bar" style="width:${ph / best * 140}px"></span>${money(ph)}`}</td></tr>`;
+});
+document.getElementById('zones').innerHTML = rows;
+
+document.getElementById('facts').innerHTML = [
+  ['Time', '3h 12m'], ['Per hour', `<span style="color:var(--gold)">${m(52 * G + 30 * S)}</span>`],
+  ['Coin', m(61 * G)], ['Kills', '214'],
+  ['Items', m(98 * G + 20 * S)], ['Items looted', '388'],
+  ['Quests', m(8 * G)], ['Your average', m(19 * G + 40 * S) + '/h'],
+].map(([k, v]) => `<div class="fact"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
+
+// gold an hour on each day played there
+const days = [['Sat 22', 47], ['Sun 23', 55], ['Wed 26', 53]];
+let d = '';
+const bw = 62, gap = 34, maxd = 60;
+days.forEach(([lab, v], i) => {
+  const x = 10 + i * (bw + gap), h = v / maxd * 54;
+  d += `<div class="col" style="left:${x}px; bottom:20px; width:${bw}px; height:${h}px; background:var(--gold)"></div>
+        <div class="tag" style="left:${x + bw / 2}px; bottom:${24 + h}px">${v}g</div>
+        <div class="xlab" style="left:${x + bw / 2}px; bottom:0">${lab}</div>`;
+});
+d += `<div style="position:absolute; left:0; right:0; bottom:${20 + 19.4 / maxd * 54}px; border-top:1px dashed var(--sub)"></div>
+      <div style="position:absolute; right:0; bottom:${24 + 19.4 / maxd * 54}px; font-size:12px; color:var(--sub)">your average</div>`;
+document.getElementById('days').innerHTML = d;
+
+const mobs = [['Boulderfist Ogre', 112, '×48'], ['Mithril Deposit', 98, '×21'], ['Kolkar Centaur', 61, '×112'], ['Syndicate Highwayman', 54, '×64']];
+document.getElementById('mobs').innerHTML = mobs.map(([n, v, x]) =>
+  `<div class="row"><div class="n">${n}</div><div class="r">${m(v * S)}<small>${x}</small></div>
+   <div class="track"><div class="fill blue" style="width:${v / 112 * 100}%"></div></div></div>`).join('');
+</script>
+</body></html>
