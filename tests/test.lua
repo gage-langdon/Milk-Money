@@ -3185,7 +3185,7 @@ test("what's new: once after an update, a welcome on a first install", function(
     eq(MilkMoneyNews, nil) eq(#timers, 1)                   -- waits out the fight
     InCombatLockdown = function() return false end
     runTimers()
-    assert(texts():find("What's new in Milk Money 0.10", 1, true))
+    assert(texts():find("What's new in Milk Money 0.11", 1, true))
     -- every line has a row, Last loot first; it is on the panel, so there is no page to show
     local function newsRows()
         local out = {}
@@ -3201,9 +3201,9 @@ test("what's new: once after an update, a welcome on a first install", function(
     eq(#newsRows(), #ns.NEWS.welcome)
     ns.ShowNews("news")
     for _, f in ipairs(frames) do
-        if f.kind == "Button" and f.text == "Show me" and f.parent.page == "farm" then f.scripts.OnClick(f) end
+        if f.kind == "Button" and f.text == "Show me" and f.parent.page == "sell" then f.scripts.OnClick(f) end
     end
-    eq(MilkMoneyNews.shown, false) eq(ns.db.chart.tab, "farm")
+    eq(MilkMoneyNews.shown, false) eq(ns.db.chart.tab, "sell")
     SlashCmdList.MILKMONEY("news")
     eq(MilkMoneyNews.shown, true)
     world() haul()

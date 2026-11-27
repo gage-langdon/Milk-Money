@@ -1,11 +1,14 @@
 # Changelog
 
-## 0.10.0
+## 0.11.0
 
 - The menu's tables (Items, Zones, Mobs, Best sellers and Characters) have a **search** box, **sorting** both ways with an arrow on the sorted column, and **filters** on their column headings.
 - Works with **RestedXP**: items your guide still needs are held back from your totals, To vendor, To auction and the Sell button.
 - **Last loot** on the panel: what your last kill, chest, node, catch or quest was worth, coin and items together. Hover the panel to see where it came from; skinning shows on its own, named for the mob.
 - **Today** and **This session** now follow your net worth: gold and everything unsold, in real time. Loot counts as soon as it is in your bags. A `/reload` no longer starts the session over, and both are counted shortly after logging in even while some items are still loading.
+
+## 0.10.0
+
 - A new menu: the pages down the left, the time range at the top of each page, and pages that scroll. Choose **This character** or **All** at the foot of the list.
 - An **Overview** page, the first one: your net worth, today, gold per hour and what you sold at a glance, today in detail, your best zones and mobs, where your gold goes, and your records. Its chart opens on **Net worth**: a line through the time chosen, with a point an hour for a day or a week, a day for 30 days or everything, and a month for everything after a year. Hover it to see what it was made of: gold, to vendor, to auction, auction pending and in mail. It can also show gold in and out, net, or gold per hour for each day.
 - The panel has a new look: a heading with how many characters it adds up, and the total on a gold-edged band.

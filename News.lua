@@ -10,22 +10,20 @@ local C = ui.C
 local WIDTH, ROW_H = 440, 50
 local DELAY = 6             -- seconds after login, so it doesn't land on the loading screen
 
-ns.NEWS_VERSION = "0.10"
+ns.NEWS_VERSION = "0.11"
 
 -- Each: icon, title, text, and the menu page "Show me" opens (none: nothing to show there).
 ns.NEWS = {
     news = {
-        heading = "What's new in Milk Money 0.10",
+        heading = "What's new in Milk Money 0.11",
         { icon = "Interface\\Icons\\INV_Misc_Coin_06", title = "Last loot: what you just made",
           text = "The panel shows what your last kill, chest, node or quest was worth. Hover it for details." },
-        { icon = "Interface\\Icons\\INV_Misc_Coin_01", title = "Sell it all with one click",
-          text = "At a vendor, Sell sells everything best sold there. What you keep stays.", page = "sell" },
-        { icon = "Interface\\Icons\\INV_Misc_Coin_02", title = "Watch your net worth grow",
-          text = "The Overview charts it hour by hour or day by day. Hover to see what it was made of.", page = "overview" },
-        { icon = "Interface\\Icons\\INV_Misc_Map_01", title = "Farm where it pays",
-          text = "Zones and Mobs show gold an hour, and what each kill or node is worth.", page = "farm" },
-        { icon = "Interface\\Icons\\INV_Misc_Bag_08", title = "A new panel",
-          text = "Shortcuts to every page along its foot, and a button that folds it to your total." },
+        { icon = "Interface\\Icons\\INV_Misc_Coin_02", title = "Today counts what you haven't sold",
+          text = "Today and This session follow your net worth, so loot counts once it is in your bags." },
+        { icon = "Interface\\Icons\\INV_Misc_Bag_08", title = "Search, sort and filter",
+          text = "Find rows fast in the menu's tables. Click a heading to sort, and again to reverse.", page = "sell" },
+        { icon = "Interface\\Icons\\INV_Misc_Note_01", title = "Works with RestedXP",
+          text = "Items your loaded guide still needs are left out of your totals and the Sell button." },
     },
     welcome = {
         heading = "Welcome to Milk Money",
