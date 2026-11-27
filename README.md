@@ -1,16 +1,10 @@
 # Milk Money
 
+![Milk Money: see what you're worth at a glance](listing/out/banner.png)
+
 A small panel for World of Warcraft that always shows what you are worth:
 
-```
-MILK MONEY          2 characters
-  Gold              1g 23s 45c
-+ To vendor             8s 56c
-+ To auction           14s 25c
-+ Auction pending       9s 50c
-+ In mail               2s 10c
-= Total             1g 57s 86c
-```
+![Your net worth: gold, bag items to vendor and to auction, pending auctions, mail and your other characters](listing/out/networth.png)
 
 Along its foot are shortcuts to every page of the menu. The one for **Items** shows how many stacks are waiting to be sold.
 
@@ -22,6 +16,8 @@ Along its foot are shortcuts to every page of the menu. The one for **Items** sh
 
 Any part can be left out. The button at the top right of the panel collapses it to its heading and the total, or opens it again.
 
+![The panel as a list or as a single line](listing/out/layouts.png)
+
 ## Auction or vendor, and what you keep
 
 Two choices most people want to make:
@@ -30,6 +26,8 @@ Two choices most people want to make:
 - **Keep for yourself:** items you use, such as leather for leatherworking. They are left out of every total. Press **Keep** beside it on the menu's Items page, drop it on the Items shortcut along the panel's foot or on the Items page, or type `/milk keep` and shift-click it. Quest items never count.
 
 ## Selling at a vendor
+
+![The Sell button at a vendor: sell your loot in one click](listing/out/sell.png)
 
 While a vendor is open, a **Sell** button shows how many stacks are best sold there and what they bring. One click sells them, one at a time; kept items, items worth more at auction and quest items stay. Hover it to see the list. The vendor buys back only the last 12 sales. It sits on top of the game's vendor window; with another addon's vendor window it stands on its own. Shift-drag it to put it elsewhere, shift-right-click to put it back; a setting hides it.
 
@@ -54,6 +52,8 @@ The **Characters** page of the menu lists a group's characters, with a tick for 
 
 ## Overview
 
+![The Overview page: watch your net worth grow](listing/out/overview.png)
+
 The menu opens on the **Overview**: what you are worth and how it moved, your gold, today's gain or loss and gold per hour, a chart of each day (gold in and out, net or gold per hour, with a bar for each day; or, first, your net worth as a line: hourly for a day or a week, daily for 30 days or everything, monthly after a year; hover it to see what it was made of), today in detail, your best zones and mobs, where your gold goes, and your records: best day, most gold an hour, best mob, best seller, biggest pickup and biggest cost.
 
 ## Last loot
@@ -70,6 +70,8 @@ The **Items**, **Zones**, **Mobs**, **Best sellers** and **Characters** pages sh
 
 ## Items
 
+![The Items page: what to sell where, and what you keep](listing/out/items.png)
+
 The **Items** page of the menu lists every stack in your bags, most valuable first: to vendor, to auction, or kept, with its type and value. Hover a row for the item's tooltip. **Keep** leaves an item out of every total; **Sell** on a kept one counts it again. Filter by All, To vendor, To auction or Kept; Kept also lists kept items that are not in your bags.
 
 ## The menu
@@ -78,15 +80,23 @@ Open the menu with a click on the panel or one of its shortcuts, the minimap but
 
 ## Spending
 
+![The Spending page: where your gold goes](listing/out/spending.png)
+
 The menu's **Spending** page shows where your gold went, or where it came from, as a ring: repairs, vendors, the auction house, deposits and postage, training, flights, mail and the rest. Beside it are your earnings, spending and net for the chosen time, with gold and experience per hour played. Gold moved between your own characters is not counted as either.
 
 Each change of gold is sorted by what caused it: a quest reward, a flight, a letter, or what was open at the time. Some can only be guessed and land in *Other*.
 
 ## Zones and Mobs
 
+![The Zones page: gold an hour by zone](listing/out/zones.png)
+
+![The Mobs page: what each kill or node is worth](listing/out/mobs.png)
+
 Two pages of the menu show where you make your gold. **Zones** lists up to 20 zones with the coin you looted there, what the looted items would sell for (by your price settings), quest gold, the time you spent and the total for each hour played; click one to see it day by day, with its best mobs. **Mobs** lists up to 50 mobs and gathered nodes (herbs, ore, chests, fishing) with the zone or dungeon where you looted them, how many you looted, what they dropped and what one is worth. Mobs whose name the game never told are left out. A corpse you skin counts its leather and adds no kill. Each day keeps its 20 best zones and 50 best mobs. Counting starts when you install this version, and only while history is recorded.
 
 ## Best sellers
+
+![The Best sellers page: what you sold and what it earned](listing/out/sellers.png)
 
 The menu's second page lists what you sold, for the same time range. Sort by units sold, gold earned, **spread** (how much more one earned at auction than a vendor pays) or **extra** (the spread times the units sold). Filter by auction or vendor, and by crafting materials.
 
