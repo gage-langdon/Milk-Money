@@ -4,6 +4,9 @@
 -- a letter sent), then by what is open (a vendor, a trainer, the mailbox). Gold moved between the player's own
 -- characters is neither earned nor spent.
 --   history.chars[key].ledger[day] = { spent = { cat = copper }, earned = { cat = copper }, played = s, xp = n }
+-- The ledger holds the sums. What each bit of spending was for is listed beside it, for the whole account:
+--   history.spends = { entries, oldest first }, the last ns.SPENDS_KEPT:
+--       { t = when, c = character key, k = category, v = copper, w = what (if known), z = zone, at = who sold it }
 
 local _, ns = ...
 
@@ -26,7 +29,6 @@ ns.earnCategories = {
     { key = "quests", label = "Quests" },
     { key = "vendor", label = "Vendor sales" },
     { key = "auction", label = "Auction sales" },
-    { key = "mail", label = "Mail from others" },
     { key = "other", label = "Other" },
 }
 
@@ -47,14 +49,166 @@ end
 -- What this character earned and spent since logging in, for the panel's net. Kept in memory only.
 ns.session = { earned = 0, spent = 0 }
 
--- kind: "spent" or "earned".
-function ns.Book(kind, category, copper)
+-- What the gold about to be spent is for, said as the player does the thing and used when the gold goes.
+local notes = {}
+ns.SPENDS_KEPT = 2000
+
+-- amount: what it will cost, when the game says; nil when it doesn't.
+function ns.NoteSpend(category, what, amount)
+    if what then
+        notes[#notes + 1] = { k = category, w = what, amount = amount, t = time() }
+    end
+end
+
+-- The note for a payment: the one of that price; or several that add up to it; or one whose price wasn't known.
+-- A price that doesn't fit is never guessed at.
+local function takeNote(category, copper)
+    local now, keep, mine, sum, priced = time(), {}, {}, 0, true
+    for _, n in ipairs(notes) do
+        if now - n.t <= WINDOW then
+            keep[#keep + 1] = n
+            if n.k == category then
+                mine[#mine + 1] = n
+                priced = priced and n.amount ~= nil
+                sum = sum + (n.amount or 0)
+            end
+        end
+    end
+    notes = keep
+    local function use(n)
+        for i, other in ipairs(notes) do
+            if other == n then
+                table.remove(notes, i)
+                break
+            end
+        end
+        return n.w
+    end
+    for _, n in ipairs(mine) do
+        if n.amount == copper then
+            return use(n)
+        end
+    end
+    if #mine > 1 and priced and sum == copper then
+        local parts = {}
+        for _, n in ipairs(mine) do
+            parts[#parts + 1] = use(n)
+        end
+        return table.concat(parts, ", ")
+    end
+    for _, n in ipairs(mine) do
+        if n.amount == nil then
+            return use(n)
+        end
+    end
+end
+
+local function plain(v)
+    if v == nil or v == "" or (issecretvalue and issecretvalue(v)) then
+        return nil
+    end
+    return v
+end
+
+local AT_NPC = { vendor = true, repairs = true, training = true, travel = true }
+
+local function listSpend(category, copper, what)
+    local list = ns.history.spends
+    list[#list + 1] = { t = time(), c = ns.charKey, k = category, v = copper, w = what or takeNote(category, copper),
+        z = ns.Zone(), at = AT_NPC[category] and plain(UnitName and UnitName("npc")) or nil }
+    while #list > ns.SPENDS_KEPT do
+        table.remove(list, 1)
+    end
+end
+
+-- Damaged entries are dropped on load.
+function ns.LoadSpends(saved)
+    local out = {}
+    for _, e in ipairs(type(saved) == "table" and saved or {}) do
+        if type(e) == "table" and type(e.t) == "number" and type(e.c) == "string" and type(e.k) == "string"
+            and type(e.v) == "number" then
+            out[#out + 1] = e
+        end
+    end
+    return out
+end
+
+-- Where the gold went, as rows for a table. The ledger's sums rule: what the list doesn't account for (spent
+-- before purchases were noted, or since dropped from the list) is one row for that day and category, so that the
+-- rows always add up to the ring above them.
+-- o: allChars, group, seconds (nil = everything). Rows: when, day (set on a day's row), what, category, amount,
+-- zone, at, who.
+function ns.SpendRows(o, now)
+    local since = o.seconds and date("%Y-%m-%d", now - o.seconds + 86400) or ""
+    local label = {}
+    for _, category in ipairs(ns.spendCategories) do
+        label[category.key] = category.label
+    end
+    local keys = {}
+    if o.allChars then
+        for key in pairs(ns.history.chars) do
+            if ns.IsIncluded(key, o.group) then
+                keys[#keys + 1] = key
+            end
+        end
+        table.sort(keys)
+    else
+        ns.CharData()
+        keys[1] = ns.charKey
+    end
+    local rows, wanted, listed = {}, {}, {}
+    for _, key in ipairs(keys) do
+        wanted[key] = ns.history.chars[key]
+    end
+    for i = #ns.history.spends, 1, -1 do
+        local e = ns.history.spends[i]
+        local char, day = wanted[e.c], date("%Y-%m-%d", e.t)
+        if char and day >= since then
+            local sum = e.c .. "|" .. day .. "|" .. e.k
+            listed[sum] = (listed[sum] or 0) + e.v
+            rows[#rows + 1] = { when = e.t, amount = e.v, key = e.k, category = label[e.k] or label.other,
+                what = e.w, zone = e.z, at = e.at, who = char.name or "" }
+        end
+    end
+    for _, key in ipairs(keys) do
+        local char = wanted[key]
+        for day, entry in pairs(char.ledger or {}) do
+            if day >= since then
+                for category, copper in pairs(entry.spent) do
+                    local rest = copper - (listed[key .. "|" .. day .. "|" .. category] or 0)
+                    local y, m, d = day:match("^(%d+)%-(%d+)%-(%d+)$")
+                    if rest > 0 and y then
+                        rows[#rows + 1] = { day = day, amount = rest, key = category,
+                            when = time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 0 }),
+                            category = label[category] or label.other, who = char.name or "" }
+                    end
+                end
+            end
+        end
+    end
+    table.sort(rows, function(a, b)
+        if a.when ~= b.when then
+            return a.when > b.when
+        end
+        if a.category ~= b.category then
+            return a.category < b.category
+        end
+        return a.who < b.who
+    end)
+    return rows
+end
+
+-- kind: "spent" or "earned". what: what spent gold was for, when the caller knows.
+function ns.Book(kind, category, copper, what)
     if copper > 0 then
         ns.session[kind] = ns.session[kind] + copper
     end
     if copper > 0 and ns.db.record then
         local entry = ns.LedgerDay(today())[kind]
         entry[category] = (entry[category] or 0) + copper
+        if kind == "spent" then
+            listSpend(category, copper, what)
+        end
     end
 end
 
@@ -75,6 +229,8 @@ end
 
 local reasons, open, lastMoney, lastRepair = {}, {}, nil, nil
 local letters = {}          -- the open mailbox's letters with gold: { money, invoice, own }
+local gone = {}             -- and those that left it a moment ago: their gold may not have arrived yet
+local GONE_FOR = 10
 
 -- r: amount (expected change, nil for any), kind, category, or split = { [category] = copper spent } for one change
 -- that pays for several things. The category "transfer" is gold to another of the player's characters.
@@ -105,14 +261,21 @@ local function repairs()
     return GetRepairAllCost and GetRepairAllCost() or 0
 end
 
+local function letterKind(own, invoice)
+    if own then
+        return "transfer"
+    end
+    return (invoice == "seller" or invoice == "seller_temp_invoice") and "auction" or "mail"
+end
+
 local function mailIncome(delta)
-    for i, l in ipairs(letters) do
-        if l.money == delta then
-            table.remove(letters, i)
-            if l.own then
-                return "transfer"
+    -- a mail addon can empty a letter, and the mailbox update without it, before the gold is reported
+    for _, list in ipairs({ gone, letters }) do
+        for i, l in ipairs(list) do
+            if l.money == delta and (not l.goneAt or time() - l.goneAt <= GONE_FOR) then
+                table.remove(list, i)
+                return letterKind(l.own, l.invoice)
             end
-            return (l.invoice == "seller" or l.invoice == "seller_temp_invoice") and "auction" or "mail"
         end
     end
     return "mail"
@@ -155,7 +318,7 @@ function ns.Classify(delta)
     if r and r.split then
         for category, copper in pairs(r.split) do
             if category ~= "transfer" then
-                ns.Book("spent", category, copper)
+                ns.Book("spent", category, copper, r.what and r.what[category])
             end
         end
         return
@@ -188,7 +351,47 @@ end
 
 -- The open mailbox's letters with gold, so that taking one can be told apart.
 function ns.NoteLetters(list)
-    letters = list
+    local still = {}
+    for _, l in ipairs(list) do
+        local key = tostring(l.money) .. "|" .. tostring(l.invoice) .. "|" .. tostring(l.own)
+        still[key] = (still[key] or 0) + 1
+    end
+    local now, keep = time(), {}
+    for _, l in ipairs(gone) do
+        if now - l.goneAt <= GONE_FOR then
+            keep[#keep + 1] = l
+        end
+    end
+    for _, l in ipairs(letters) do
+        local key = tostring(l.money) .. "|" .. tostring(l.invoice) .. "|" .. tostring(l.own)
+        if (still[key] or 0) > 0 then
+            still[key] = still[key] - 1
+        else
+            l.goneAt = now
+            keep[#keep + 1] = l
+        end
+    end
+    gone, letters = keep, list
+end
+
+-- Gold being taken from a letter: said while the letter is still there to be read, whoever is doing the taking.
+function ns.TakingMail(index)
+    if not GetInboxHeaderInfo then
+        return
+    end
+    local _, _, sender, subject, money, cod = GetInboxHeaderInfo(index)
+    if type(money) ~= "number" or money <= 0 or (cod or 0) > 0 then
+        return
+    end
+    local invoice = GetInboxInvoiceInfo and GetInboxInvoiceInfo(index)
+    local own = ns.OwnLetter(sender, subject, money, true)
+    ns.Reason({ amount = money, category = letterKind(own, invoice) })
+    for i, l in ipairs(letters) do
+        if l.money == money and l.invoice == invoice then
+            table.remove(letters, i)  -- spoken for
+            break
+        end
+    end
 end
 
 -- Play time and experience -------------------------------------------------------------------------
@@ -246,17 +449,127 @@ function ns.LedgerTotals(ledgers, seconds, now)
     return out
 end
 
+-- A character's ledger as the menu counts it. What is stored stays as it was noted; what is shown differs in two ways.
+-- Gold that came by mail is not earned: a letter doesn't say how its gold was made, and most is the player's own.
+-- Auction takings come from the sale letters, by who sold and the day of the sale, which are certain however the gold
+-- was collected or passed on.
+function ns.CountedLedger(char)
+    local out = {}
+    for day, entry in pairs(char.ledger or {}) do
+        local earned = {}
+        for category, copper in pairs(entry.earned) do
+            if category ~= "mail" and category ~= "auction" then
+                earned[category] = copper
+            end
+        end
+        out[day] = { spent = entry.spent, earned = earned, played = entry.played, xp = entry.xp }
+    end
+    for day, items in pairs(char.sales or {}) do
+        local takings = 0
+        for _, sale in pairs(items) do
+            takings = takings + (sale.ac or 0)
+        end
+        if takings > 0 then
+            out[day] = out[day] or { spent = {}, earned = {}, played = 0, xp = 0 }
+            out[day].earned.auction = takings
+        end
+    end
+    return out
+end
+
+-- The counted ledgers of this character, or of the group's ticked ones.
 function ns.Ledgers(allChars, group)
     if not allChars then
-        return { ns.CharData().ledger }
+        return { ns.CountedLedger(ns.CharData()) }
     end
     local list = {}
     for key, char in pairs(ns.history.chars) do
         if ns.IsIncluded(key, group) then
-            list[#list + 1] = char.ledger
+            list[#list + 1] = ns.CountedLedger(char)
         end
     end
     return list
+end
+
+-- What was bought -----------------------------------------------------------------------------------
+
+local function several(name, n)
+    if not name then
+        return nil
+    end
+    return (n or 1) > 1 and (name .. " x" .. n) or name
+end
+
+local function itemName(id)
+    local get = C_Item and C_Item.GetItemNameByID
+    return plain(get and id and get(id))
+end
+
+local function boughtFromVendor(index, quantity)
+    local info = C_MerchantFrame and C_MerchantFrame.GetItemInfo and C_MerchantFrame.GetItemInfo(index)
+    local name, price, stack
+    if info then
+        name, price, stack = info.name, info.price, info.stackCount
+    elseif GetMerchantItemInfo then
+        local _
+        name, _, price, stack = GetMerchantItemInfo(index)
+    end
+    local n = quantity or stack or 1
+    local cost = price and math.floor(price * n / math.max(stack or 1, 1)) or nil
+    local link = GetMerchantItemLink and GetMerchantItemLink(index)
+    ns.NoteSpend("vendor", several(plain(link) or plain(name), n), cost)
+end
+
+local function boughtBack(index)
+    if not GetBuybackItemInfo then
+        return
+    end
+    local name, _, price, n = GetBuybackItemInfo(index)
+    local link = GetBuybackItemLink and GetBuybackItemLink(index)
+    name = several(plain(link) or plain(name), n)
+    ns.NoteSpend("vendor", name and ("Bought back " .. name), price)
+end
+
+local function trained(index)
+    local name = GetTrainerServiceInfo and GetTrainerServiceInfo(index)
+    ns.NoteSpend("training", plain(name), GetTrainerServiceCost and (GetTrainerServiceCost(index)) or nil)
+end
+
+local function flew(index)
+    local name = plain(TaxiNodeName and TaxiNodeName(index))
+    ns.NoteSpend("travel", name and ("Flight to " .. name), TaxiNodeCost and TaxiNodeCost(index) or nil)
+end
+
+local function bid(auctionID, amount)
+    local get = C_AuctionHouse and C_AuctionHouse.GetAuctionInfoByID
+    local info = get and get(auctionID)
+    ns.NoteSpend("auction", info and info.itemKey and itemName(info.itemKey.itemID), amount)
+end
+
+local function boughtCommodity(itemID, quantity)
+    ns.NoteSpend("auction", several(itemName(itemID), quantity))
+end
+
+local function posted(location, _, quantity)
+    local name
+    if C_Item and C_Item.GetItemName and location then
+        local ok, found = pcall(C_Item.GetItemName, location)
+        name = ok and plain(found) or nil
+    end
+    name = several(name, quantity)
+    ns.NoteSpend("fees", name and ("Deposit to list " .. name))
+end
+
+-- Cash on delivery is paid when the item is taken.
+local function paidOnDelivery(index)
+    if not GetInboxHeaderInfo then
+        return
+    end
+    local _, _, sender, _, _, cod = GetInboxHeaderInfo(index)
+    if type(cod) == "number" and cod > 0 then
+        sender = plain(sender)
+        ns.NoteSpend("mail", "Cash on delivery" .. (sender and (" to " .. sender) or ""), cod)
+    end
 end
 
 -- Events ------------------------------------------------------------------------------------------
@@ -278,17 +591,41 @@ function ns.StartLedger()
     if C_Timer.NewTicker then
         C_Timer.NewTicker(TICK, ns.TickPlayed)
     end
-    hook(_G, "TakeTaxiNode", function() open.taxiAt = time() ns.Reason({ kind = "spent", category = "travel" }) end)
+    hook(_G, "TakeTaxiNode", function(index)
+        open.taxiAt = time()
+        ns.Reason({ kind = "spent", category = "travel" })
+        flew(index)
+    end)
+    hook(_G, "BuyMerchantItem", boughtFromVendor)
+    hook(_G, "BuybackItem", boughtBack)
+    hook(_G, "BuyTrainerService", trained)
+    hook(_G, "TakeInboxItem", paidOnDelivery)
+    hook(_G, "TakeInboxItem", ns.TakingItems)
+    hook(_G, "AutoLootMailItem", function(index)
+        ns.TakingItems(index)
+        ns.TakingGold(index)
+    end)
+    hook(_G, "TakeInboxMoney", ns.TakingGold)
+    hook(_G, "AutoLootMailItem", paidOnDelivery)
+    hook(C_AuctionHouse, "PlaceBid", bid)
+    hook(C_AuctionHouse, "ConfirmCommoditiesPurchase", boughtCommodity)
     hook(_G, "RepairAllItems", function() ns.Reason({ kind = "spent", category = "repairs" }) end)
     hook(_G, "BuyTrainerService", function() ns.Reason({ kind = "spent", category = "training" }) end)
-    hook(C_AuctionHouse, "PostItem", function() open.postedAt = time() end)
-    hook(C_AuctionHouse, "PostCommodity", function() open.postedAt = time() end)
-    hook(C_AuctionHouse, "CancelAuction", function() ns.Reason({ kind = "spent", category = "fees" }) end)
+    hook(C_AuctionHouse, "PostItem", function(...) open.postedAt = time() posted(...) end)
+    hook(C_AuctionHouse, "PostCommodity", function(...) open.postedAt = time() posted(...) end)
+    hook(C_AuctionHouse, "CancelAuction", function()
+        ns.Reason({ kind = "spent", category = "fees" })
+        ns.NoteSpend("fees", "Cancelled an auction")
+    end)
+    hook(_G, "TakeInboxMoney", ns.TakingMail)
+    hook(_G, "AutoLootMailItem", ns.TakingMail)
     hook(_G, "SendMail", function(recipient)
         local postage = GetSendMailPrice and GetSendMailPrice() or 0
         local gold = GetSendMailMoney and GetSendMailMoney() or 0
         local own = ns.OwnCharacter(recipient) ~= nil
-        ns.Reason({ amount = -(postage + gold), split = { fees = postage, [own and "transfer" or "mail"] = gold } })
+        local to = plain(recipient)
+        ns.Reason({ amount = -(postage + gold), split = { fees = postage, [own and "transfer" or "mail"] = gold },
+            what = to and { fees = "Postage, letter to " .. to, mail = "Gold sent to " .. to } or nil })
     end)
 end
 

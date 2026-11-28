@@ -29,9 +29,9 @@ Values are estimates, built from vendor prices and the auction prices your price
 
 ### Vendor or auction, decided for you
 
-Each stack counts at its auction price or its vendor price, whichever pays more. An auction has to be worth the trouble: set the minimum a stack must earn over the vendor price, from 1 silver to 10 gold. Auction prices are reduced by the auction house cut.
+Each stack counts at its auction price or its vendor price, whichever pays more. Grey junk always counts to vendor. An auction has to be worth the trouble: set the minimum a stack must earn over the vendor price, from 1 silver to 10 gold. Auction prices are reduced by the auction house cut.
 
-Keep what you use, such as leather for leatherworking. The **Items** page lists every stack in your bags with a **Keep** or **Sell** button on each row.
+Keep what you use, such as leather for leatherworking. The menu's **Items** page has the same three sections: drag items between them, search by name, and sort by last added, A to Z or value.
 
 ***
 
@@ -39,18 +39,15 @@ Keep what you use, such as leather for leatherworking. The **Items** page lists 
 
 ***
 
-![Sell your loot in one click](SELL_URL)
+### Sort first, then sell only what you choose
 
-### Sell it all in one click
+At a vendor, the auction house, a mailbox, a trade or with your bags open, Milk Money shows a window beside your bags with three sections: **Keep**, **To vendor** and **To auction**. At a vendor and the auction house, the one to act on is framed in gold. Switch off any of these in the settings.
 
-Open a vendor and Milk Money's **Sell** button is there, showing how many stacks it will sell and what they're worth. **One click** sells everything best sold to a vendor, **not just the grey junk**.
+*   **Drag items** between the sections to sort them your way. Milk Money remembers.
+*   **Nothing sells by itself.** At a vendor, click the items you want to sell. Nothing in **Keep** can be selected.
+*   **Click Sell three times** to confirm.
 
-*   **Kept items stay**, and so do quest items.
-*   **Items worth more at auction stay**, so you don't vendor them by mistake.
-*   **Check first:** hover the button to see what's about to be sold.
-*   **Put it where you like:** Shift-drag to move it, and Shift-right-click to put it back on the vendor window. A setting turns it off.
-
-Levelling with **RestedXP**? Items the loaded guide's steps still ask for are held back from To vendor, To auction and the Sell button.
+Levelling with **RestedXP**? Items the loaded guide's steps still ask for are held back.
 
 ***
 
@@ -58,7 +55,7 @@ Levelling with **RestedXP**? Items the loaded guide's steps still ask for are he
 
 ### Know where your gold comes from
 
-**Zones** shows the coin, loot value and quest gold of each zone, and what you make there for each hour played.
+**Zones** shows the coin and loot value of each zone, and what you make there for each hour played.
 
 ![Know what every kill is worth](MOBS_URL)
 
@@ -70,7 +67,7 @@ Levelling with **RestedXP**? Items the loaded guide's steps still ask for are he
 
 ### Know where the gold goes
 
-Every change in gold is sorted by its cause: quests, loot, vendor sales, the auction house, repairs, flights, training, postage and more. Choose a day, a week, 30 days or all time, for one character or all of them, with gold and experience per hour played. Gold moved between your own characters is neither earned nor spent.
+Spending is sorted by its cause: repairs, vendor and auction purchases, training, flights, postage and more, with a table of where your money went. Choose a day, a week, 30 days or all time, for one character or all of them. Gold moved between your own characters is neither earned nor spent.
 
 ![Farm what actually pays](SELLERS_URL)
 

@@ -23,9 +23,13 @@ ns.defaults = {
     record = true,            -- keep value and sales over time
     chart = {
         tab = "overview", range = "month", all = false,   -- the last choices are kept
-        sort = "extra", source = "all", types = "all", money = "spent",
+        sort = "extra", source = "all", types = "all",
         farmSort = "perHour", mobSort = "each", overview = "worth",
-        itemSort = "value", charSort = "total", sortDir = {},   -- sortDir: table -> "asc" or "desc", once turned
+        itemSort = "value", charSort = "total",
+        lootSort = "when", lootItemSort = "value", lootView = "every", statsChart = "gold", statsRange = "all",
+        zoneQuests = false,   -- quest gold counted in the Zones page's figures
+        spendSort = "when",
+        sortDir = {},         -- table -> "asc" or "desc", once turned
     },
     panelToday = true,        -- the panel shows today's gain or loss
     toastPickup = true,       -- a pop-up for a valuable pickup ...
@@ -54,9 +58,13 @@ ns.defaults = {
     seenNews = "",            -- the version whose card was shown; "new": a first install, not yet welcomed
     minimapAngle = 200,
     point = { "CENTER", "CENTER", 0, 200 },
-    sellButton = true,        -- a button at vendors that sells everything counted as To vendor
-    sellAttached = true,      -- the Sell button sits on the game's vendor window; false: at sellPoint
-    sellPoint = { "TOPLEFT", "TOPLEFT", 420, -100 },
+    sorted = {},              -- itemID -> "vendor" or "auction": placed there by the player
+    keptAt = {},              -- itemID -> a number that grows: the order things were put in their section by hand
+    keptCount = 0,            -- that number, also used for the order things came into the bags
+    sortBy = "recent",        -- the sorting window's order: recent (last added), name or value
+    -- where the sorting window opens by itself
+    autoSort = { vendor = true, auction = true, trade = true, mail = true, bags = true },
+    sortPoint = { "CENTER", "CENTER", 40, 40 },   -- clear of the bags, which open on the right
 }
 
 local function copy(value)
@@ -76,7 +84,7 @@ local function fill(target, defaults)
     for k, v in pairs(defaults) do
         if type(target[k]) ~= type(v) then
             target[k] = copy(v)
-        elseif type(v) == "table" and k ~= "ignored" and k ~= "point" and k ~= "toastPoint" and k ~= "sellPoint" then
+        elseif type(v) == "table" and k ~= "ignored" and k ~= "point" and k ~= "toastPoint" and k ~= "sortPoint" and k ~= "sorted" and k ~= "keptAt" then
             fill(target[k], v)
         end
     end
@@ -85,7 +93,8 @@ end
 ns.Fill = fill
 
 local OLD = { "view", "categories", "hideCopper", "hideEmpty", "showTitle", "heading", "showOther", "scale",
-    "fontSize", "background", "panelRate" }
+    "fontSize", "background", "panelRate",
+    "sellButton", "sellAttached", "sellPoint", "sortWindow" }
 
 function ns.LoadSettings(saved)
     local db = type(saved) == "table" and saved or {}
@@ -104,6 +113,11 @@ function ns.LoadSettings(saved)
         end
     end
     fill(db, defaults)
+    -- the sorting window's first place was over the bags: moved, unless the player had moved it
+    local p = db.sortPoint
+    if p[1] == "RIGHT" and p[2] == "RIGHT" and p[3] == -60 and p[4] == 0 then
+        db.sortPoint = copy(ns.defaults.sortPoint)
+    end
     -- version 2: the menu opens on 30 days; after that the last choice is kept
     if db.version < 2 then
         db.chart.range = "month"
@@ -171,6 +185,12 @@ function ns.Refresh()
         ns.UpdateDisplay(ns.result)
         ns.RefreshWindow()
     end
+    if ns.TrackAdded then
+        ns.TrackAdded()
+    end
+    if ns.UpdateSorter then
+        ns.UpdateSorter()
+    end
     if ns.Changed then
         ns.Changed()
     end
@@ -208,6 +228,7 @@ function handlers.PLAYER_LOGIN()
     ns.StartAlerts()
     ns.StartLoot()
     ns.StartGuide()
+    ns.StartSorter()
     ns.WatchPrices()
     ns.ApplySettings()
     ns.StartNews()

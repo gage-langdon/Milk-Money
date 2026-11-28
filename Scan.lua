@@ -70,14 +70,64 @@ function ns.ItemFromLink(link, itemID, count)
     ns.NoteItem(name, itemID, sellPrice or 0, category)
     return {
         itemID = itemID, link = link, name = name, quality = quality, count = count, vendor = sellPrice or 0, category = category,
+        forced = ns.db.sorted[itemID],
         noAuction = bindType == BIND_PICKUP or bindType == BIND_QUEST or (bindType or 0) >= BIND_ACCOUNT,
     }
+end
+
+-- Kept items ---------------------------------------------------------------------------------------
+
+-- Items that only give mana: potions, water, runes and mana oils. A class without mana has no use for them.
+local MANA_ONLY = {}
+for _, id in ipairs({
+    2455, 3385, 3827, 6149, 13443, 13444, 17351, 17352, 18841,                        -- potions and draughts
+    159, 1179, 1205, 1645, 1708, 4791, 8766, 9451, 10841, 17404, 18300, 19299, 19300, -- water and drinks
+    2136, 2288, 3772, 5350, 8077, 8078, 8079,                                         -- conjured water
+    12662, 20520,                                                                     -- demonic and dark runes
+    20745, 20747, 20748,                                                              -- mana oils
+}) do
+    MANA_ONLY[id] = true
+end
+local NO_MANA = { WARRIOR = true, ROGUE = true }
+
+-- Has this character no use for an item? Only mana items on a class without mana.
+function ns.NoUseFor(itemID)
+    if not MANA_ONLY[itemID] then
+        return false
+    end
+    local _, class = nil, nil
+    if UnitClass then
+        _, class = UnitClass("player")
+    end
+    return NO_MANA[class] == true
+end
+
+-- Keeping is for the whole account, except that what a character has no use for is not kept on it: another
+-- character keeping its water does not hold it back here. Keeping it here is then this character's own choice.
+local function keptHere(itemID)
+    if ns.NoUseFor(itemID) then
+        ns.char.keptAnyway = ns.char.keptAnyway or {}
+        return ns.char.keptAnyway
+    end
+    return ns.db.ignored
+end
+
+function ns.IsKept(itemID)
+    return keptHere(itemID)[itemID] ~= nil
+end
+
+function ns.SetKept(itemID, name)
+    keptHere(itemID)[itemID] = name
+    if name then
+        ns.db.keptCount = ns.db.keptCount + 1
+        ns.db.keptAt[itemID] = ns.db.keptCount
+    end
 end
 
 -- Is this kind of item switched on?
 function ns.Counts(item)
     local s = ns.db
-    return item.category ~= "quest" and s.qualities[math.min(item.quality, 5)] and not s.ignored[item.itemID]
+    return item.category ~= "quest" and s.qualities[math.min(item.quality, 5)] and not ns.IsKept(item.itemID)
 end
 
 -- One bag slot as plain data. Returns nil when there is nothing to value, and true as a second result
@@ -139,9 +189,9 @@ function ns.ScanBags()
                     row.count = row.count + item.count
                     row.value = row.value + value
                 end
-            elseif item and (s.ignored[item.itemID] or guide[bag * 100 + slot] and ns.Counts(item)) and item.category ~= "quest" then
+            elseif item and (ns.IsKept(item.itemID) or guide[bag * 100 + slot] and ns.Counts(item)) and item.category ~= "quest" then
                 -- kept by the player, or held for the guide: listed, not counted
-                local step = not s.ignored[item.itemID] and guide[bag * 100 + slot] or nil
+                local step = not ns.IsKept(item.itemID) and guide[bag * 100 + slot] or nil
                 if s.mode ~= "vendor" and not item.noAuction then
                     if prices[item.link] == nil then
                         prices[item.link] = ns.AuctionPrice(item.link, item.itemID) or false

@@ -17,9 +17,9 @@ Values are estimates, built from vendor prices and the auction prices your price
 
 ### Vendor or auction, decided for you
 
-Each stack counts at its auction price or its vendor price, whichever pays more. At a vendor, one click on **Sell** sells everything best sold there unless you mark it **Keep** or is best auctioned.
+Each stack counts at its auction price or its vendor price, whichever pays more. Grey junk always counts to vendor.
 
-Keep what you use, such as leather for leatherworking. The **Items** page lists every stack in your bags with a **Keep** or **Sell** button on each row.
+Keep what you use, such as leather for leatherworking. The menu's **Items** page has the same three sections: drag items between them, search by name, and sort by last added, A to Z or value.
 
 ***
 
@@ -27,15 +27,13 @@ Keep what you use, such as leather for leatherworking. The **Items** page lists 
 
 ***
 
-![Sell your loot in one click](listing/out/sell.png)
+### Sort first, then sell only what you choose
 
-### Sell it all in one click
+At a vendor, the auction house, a mailbox, a trade or with your bags open, Milk Money shows a window beside your bags with three sections: **Keep**, **To vendor** and **To auction**. At a vendor and the auction house, the one to act on is framed in gold. Switch off any of these in the settings.
 
-Open a vendor and Milk Money's **Sell** button is there, showing how many stacks it will sell and what they're worth. **One click** sells everything best sold to a vendor, **not just the grey junk**.
-
-*   **Kept items stay**, and so do quest items.
-*   **Items worth more at auction stay**, so you don't vendor them by mistake.
-*   **Check first:** hover the button to see what's about to be sold.
+*   **Drag items** between the sections to sort them your way. Milk Money remembers.
+*   **Nothing sells by itself.** At a vendor, click the items you want to sell. Nothing in **Keep** can be selected.
+*   **Click Sell three times** to confirm.
 
 Levelling with **RestedXP**? Items the loaded guide's steps still ask for are held back.
 
@@ -45,7 +43,7 @@ Levelling with **RestedXP**? Items the loaded guide's steps still ask for are he
 
 ### Know where your gold comes from
 
-**Zones** shows the coin, loot value and quest gold of each zone, and what you make there for each hour played.
+**Zones** shows the coin and loot value of each zone, and what you make there for each hour played.
 
 ![Know what every kill is worth](listing/out/mobs.png)
 
@@ -57,7 +55,7 @@ Levelling with **RestedXP**? Items the loaded guide's steps still ask for are he
 
 ### Know where the gold goes
 
-Every change in gold is sorted by its cause: quests, loot, vendor sales, the auction house, repairs, flights, training, postage and more. Choose a day, a week, 30 days or all time, for one character or all of them, with gold and experience per hour played.
+Spending is sorted by its cause: repairs, vendor and auction purchases, training, flights, postage and more, with a table of where your money went. Choose a day, a week, 30 days or all time, for one character or all of them.
 
 ![Farm what actually pays](listing/out/sellers.png)
 
@@ -86,6 +84,7 @@ Milk Money works on its own using vendor prices. For auction values, install one
 | ---------------------------------------------------------------------------------- | -------------------------------------------------- |
 | <code>/milk</code>, <code>/milkmoney</code>                                        | Settings                                           |
 | <code>/milk menu</code>                                                            | Open the menu                                      |
+| <code>/milk sort</code>                                                            | Open the sorting window                                      |
 | <code>/milk show</code>, <code>hide</code>, <code>lock</code>, <code>unlock</code> | The panel                                          |
 | <code>/milk total</code>                                                           | Print the amounts in chat                          |
 | <code>/milk keep [item]</code>, <code>/milk count [item]</code>                    | Leave an item out of the totals, or count it again |

@@ -144,7 +144,7 @@ function ns.OverviewData(o, now)
         end
     end
     for _, zone in ipairs(d.zones) do
-        if zone.time >= 1200 and zone.perHour and (not rec.hour or zone.perHour > rec.hour.perHour) then
+        if zone.perHour and (not rec.hour or zone.perHour > rec.hour.perHour) then
             rec.hour = zone
         end
     end
@@ -815,7 +815,7 @@ local function drawLists()
     end
     local extraZones = #data.zones - #zones
     drawList(lists[1], zones, extraZones > 0 and ("and " .. extraZones .. " more zones") or nil,
-        "Loot and quest gold are counted by zone as you play.")
+        "A zone's gold an hour shows after 30 minutes there.")
     local mobs = {}
     for _, mob in ipairs(data.mobs) do
         if #mobs < LIST_ROWS then

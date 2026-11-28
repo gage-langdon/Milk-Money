@@ -314,8 +314,6 @@ local function displayPage()
     check(page, "Show the panel", "shown")
     check(page, "Show shortcuts to the menu's pages on the panel", "panelButton")
     check(page, "Show the minimap button", "minimapButton")
-    check(page, "Show a Sell button at vendors", "sellButton",
-        "Sells everything counted as To vendor with one click. Kept items and items worth more at auction stay.")
     check(page, "Show what's new after an update", "whatsNew", "A short card, once for each version with new features.")
     check(page, "Lock the panel", "locked", "Stops it from being dragged.")
     check(page, "Hide in combat", "hideInCombat")
@@ -335,25 +333,48 @@ local function displayPage()
     return page
 end
 
+local OPENS = {
+    { "vendor", "At a vendor" }, { "auction", "At the auction house" }, { "trade", "When trading with a player" },
+    { "mail", "At a mailbox" }, { "bags", "When any bag is opened",
+        "Not in combat. At a place switched off above, open bags don't bring the window up either." },
+}
+
+local function sortingPage()
+    local page = newPage("Sorting window")
+    heading(page, "Sorting window")
+    note(page, "Your bag items in three sections: Keep, To vendor and To auction. Drag them to sort. /milk sort opens it any time.")
+    text(page, "Open it by itself:", "GameFontHighlight", 8, advance(page, 22))
+    for _, place in ipairs(OPENS) do
+        checkAt(page, place[2], place[3], 8, advance(page, 26),
+            function() return ns.db.autoSort[place[1]] end, function(v) ns.db.autoSort[place[1]] = v end)
+    end
+    button(page, "Open the sorting window", nil, function() ns.OpenSorter() end)
+    return page
+end
+
+local categories = {}  -- "sorting" -> its settings category
+
 function ns.CreateOptions()
     if not (Settings and Settings.RegisterCanvasLayoutCategory) then
         return
     end
     mainCategory = Settings.RegisterCanvasLayoutCategory(pricingPage(), "Milk Money")
     Settings.RegisterAddOnCategory(mainCategory)
-    for _, build in ipairs({ displayPage }) do
-        local page = build()
-        Settings.RegisterCanvasLayoutSubcategory(mainCategory, page, page.name)
+    for _, entry in ipairs({ { "display", displayPage }, { "sorting", sortingPage } }) do
+        local page = entry[2]()
+        categories[entry[1]] = Settings.RegisterCanvasLayoutSubcategory(mainCategory, page, page.name)
     end
 end
 
-function ns.OpenOptions()
+-- which: "sorting" for that page, else the first.
+function ns.OpenOptions(which)
     if not mainCategory then
         ns.Print("The settings window is not available on this client. Type /milkmoney for commands.")
     elseif InCombatLockdown() then
         ns.Print("Settings can't be opened in combat.")
     else
-        Settings.OpenToCategory(mainCategory:GetID())
+        local sub = which and categories[which]
+        Settings.OpenToCategory((sub and sub.GetID and sub or mainCategory):GetID())
     end
 end
 

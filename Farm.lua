@@ -10,6 +10,8 @@
 local _, ns = ...
 
 ns.TOP_ZONES, ns.TOP_MOBS = 20, 50
+-- Time in a zone before its gold an hour means anything: a few minutes would be multiplied up many times over.
+ns.RATE_AFTER = 30 * 60
 local COIN_FOR = 10         -- seconds after a loot window closes that its gold may still arrive
 local NAME_FOR = 10         -- seconds a cast's target (a herb, a vein, a chest) names what is looted
 local RETRY = 2             -- seconds before valuing an item whose data had not arrived
@@ -46,8 +48,15 @@ end
 
 -- Saved data ---------------------------------------------------------------------------------------
 
-local function zoneTotal(row)
-    return row.coin + row.items + row.quests
+-- What a zone made: what was looted there. Quest gold only when asked for: it counts where the quest is handed in,
+-- often a city, which says nothing of where to farm.
+local function zoneTotal(row, quests)
+    return row.coin + row.items + (quests and row.quests or 0)
+end
+
+-- A day keeps its best zones with quest gold counted, so that nothing the page can be asked to show is dropped.
+local function zoneKeep(row)
+    return zoneTotal(row, true)
 end
 
 local function mobTotal(row)
@@ -105,7 +114,7 @@ function ns.LoadFarm(saved)
                         coin = number(row.coin), items = number(row.items), zones = where }
                 end
             end
-            keepTop(zones, ns.TOP_ZONES, zoneTotal)
+            keepTop(zones, ns.TOP_ZONES, zoneKeep)
             keepTop(mobs, ns.TOP_MOBS, mobTotal)
             local pickup = type(entry.pickup) == "table" and type(entry.pickup.copper) == "number" and
                 { copper = entry.pickup.copper, zone = type(entry.pickup.zone) == "string" and entry.pickup.zone or nil } or nil
@@ -304,11 +313,15 @@ local function bookItem(slot, zone, loot, tries)
     if value == nil then
         if tries < 2 then
             C_Timer.After(RETRY, function() bookItem(slot, zone, loot, tries + 1) end)
+        else
+            nameSources(loot, slot.sources)
+            ns.LogLoot(slot, 0, zone, loot)  -- it was looted, even if the game never said what it is worth
         end
         return
     end
     nameSources(loot, slot.sources)
     addToLoot(loot, value, slot)
+    ns.LogLoot(slot, value, zone, loot)
     if recording() then
         local row = zoneRow(zone)
         row.items = row.items + value
@@ -377,6 +390,15 @@ function ns.FarmCoin(copper)
         nameSources(loot, list[1].sources)
     end
     addToLoot(loot, copper)
+    -- the coin slot that paid exactly this, else the first: a group shares coin, so less arrives
+    local paid = list[1]
+    for _, coin in ipairs(list) do
+        if coin.total == copper then
+            paid = coin
+            break
+        end
+    end
+    ns.LogCoin(copper, loot, paid and paid.sources)
     if not recording() then
         table.remove(list, 1)
         return
@@ -463,8 +485,8 @@ local function each(o, now, func)
     end
 end
 
--- o: allChars, group, seconds (nil = everything), sort. Rows: name, coin, items, quests, time, kills, looted,
--- total, perHour.
+-- o: allChars, group, seconds (nil = everything), sort, quests (count quest gold). Rows: name, coin, items,
+-- quests, time, kills, looted, total, perHour.
 function ns.FarmZones(o, now)
     local byName, rows = {}, {}
     each(o, now, function(entry)
@@ -482,8 +504,8 @@ function ns.FarmZones(o, now)
     end)
     local kept = {}
     for _, row in ipairs(rows) do
-        row.total = zoneTotal(row)
-        row.perHour = row.time >= 180 and row.total / (row.time / 3600) or nil
+        row.total = zoneTotal(row, o.quests)
+        row.perHour = row.time >= ns.RATE_AFTER and row.total / (row.time / 3600) or nil
         if row.total > 0 or row.time >= 60 then
             kept[#kept + 1] = row
         end
@@ -545,12 +567,12 @@ function ns.FarmZoneDays(o, now, zone)
                 list[#list + 1] = row
             end
             row.time = row.time + z.time
-            row.total = row.total + zoneTotal(z)
+            row.total = row.total + zoneTotal(z, o.quests)
         end
     end)
     table.sort(list, function(a, b) return a.day < b.day end)
     for _, row in ipairs(list) do
-        row.perHour = row.time >= 180 and row.total / (row.time / 3600) or nil
+        row.perHour = row.time >= ns.RATE_AFTER and row.total / (row.time / 3600) or nil
     end
     return list
 end
@@ -597,11 +619,14 @@ local function rewardItem(loot, item, tries)
         return
     end
     addToLoot(loot, value, item)
+    ns.LogLoot(item, value, loot.zone, loot)
 end
 
 local function questLoot(questID, money)
     local title = C_QuestLog and C_QuestLog.GetTitleForQuestID and questID and plain(C_QuestLog.GetTitleForQuestID(questID))
     local loot = newLoot(type(title) == "string" and title ~= "" and title or "Quest")
+    loot.kind, loot.zone = "quest", ns.Zone()
+    ns.LogQuest(type(money) == "number" and money or 0)
     if type(money) == "number" and money > 0 then
         addToLoot(loot, money)
     end
@@ -624,6 +649,18 @@ local events = {
     LOOT_OPENED = function()
         window = readWindow()
         window.loot.skinned, skinning = skinning, nil  -- the first window after the cast is the skin's
+        local guids, seen = {}, {}
+        for _, group in ipairs({ window.slots, window.coin }) do
+            for _, slot in pairs(group) do
+                for _, source in ipairs(slot.sources) do
+                    if not seen[source.guid] then
+                        seen[source.guid] = true
+                        guids[#guids + 1] = source.guid
+                    end
+                end
+            end
+        end
+        window.loot.kind = ns.LootKind(guids)
         -- the corpse in front of the player: its name is known even if it was never targeted
         learn("target")
         learn("mouseover")
@@ -650,6 +687,7 @@ local events = {
             return
         end
         target = plain(target)
+        ns.NoteCast(spellID)
         local spell = C_Spell and C_Spell.GetSpellName
         local name = spell and spellID and plain(C_Spell.GetSpellName(spellID))
         skinning = name ~= nil and name == plain(spell and C_Spell.GetSpellName(SKINNING)) or nil

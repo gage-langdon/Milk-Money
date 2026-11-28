@@ -10,31 +10,29 @@ local C = ui.C
 local WIDTH, ROW_H = 440, 50
 local DELAY = 6             -- seconds after login, so it doesn't land on the loading screen
 
-ns.NEWS_VERSION = "0.11"
+ns.NEWS_VERSION = "0.12"
 
 -- Each: icon, title, text, and the menu page "Show me" opens (none: nothing to show there).
 ns.NEWS = {
     news = {
-        heading = "What's new in Milk Money 0.11",
-        { icon = "Interface\\Icons\\INV_Misc_Coin_06", title = "Last loot: what you just made",
-          text = "The panel shows what your last kill, chest, node or quest was worth. Hover it for details." },
-        { icon = "Interface\\Icons\\INV_Misc_Coin_02", title = "Today counts what you haven't sold",
-          text = "Today and This session follow your net worth, so loot counts once it is in your bags." },
-        { icon = "Interface\\Icons\\INV_Misc_Bag_08", title = "Search, sort and filter",
-          text = "Find rows fast in the menu's tables. Click a heading to sort, and again to reverse.", page = "sell" },
-        { icon = "Interface\\Icons\\INV_Misc_Note_01", title = "Works with RestedXP",
-          text = "Items your loaded guide still needs are left out of your totals and the Sell button." },
+        heading = "What's new in Milk Money 0.12",
+        { icon = "Interface\\Icons\\INV_Box_02", title = "Loot",
+          text = "What you looted, when and where, and what it was worth.", page = "loot" },
+        { icon = "Interface\\Icons\\INV_Misc_Book_09", title = "Stats",
+          text = "What you have done, and where your gold has come from.", page = "stats" },
+        { icon = "Interface\\Icons\\INV_Misc_Bag_08", title = "The sell and sort window",
+          text = "Your bag items, sorted into what to keep, vendor or auction.", page = "sell" },
     },
     welcome = {
         heading = "Welcome to Milk Money",
         { icon = "Interface\\Icons\\INV_Misc_Coin_02", title = "Your net worth, always on screen",
-          text = "The panel adds up gold, bags, auctions and mail. Click it for the menu.", page = "overview" },
-        { icon = "Interface\\Icons\\INV_Misc_Coin_01", title = "Sell it all with one click",
-          text = "At a vendor, Sell sells everything best sold there. Keep what you use.", page = "sell" },
+          text = "The panel adds up gold, bags, auctions and mail.", page = "overview" },
+        { icon = "Interface\\Icons\\INV_Misc_Coin_01", title = "The sell and sort window",
+          text = "Your bag items, sorted into what to keep, vendor or auction.", page = "sell" },
         { icon = "Interface\\Icons\\INV_Misc_Map_01", title = "Farm where it pays",
-          text = "Zones and Mobs fill up as you play: gold an hour, and what each kill is worth.", page = "farm" },
+          text = "Zones and Mobs show gold an hour, and what each kill is worth.", page = "farm" },
         { icon = "Interface\\Icons\\INV_Misc_Note_01", title = "Get auction prices",
-          text = "Add Auctionator, TradeSkillMaster, Auctioneer or Daylight UI, then scan the auction house." },
+          text = "Auction values come from Auctionator, TradeSkillMaster, Auctioneer or Daylight UI." },
     },
 }
 
@@ -90,9 +88,14 @@ local function build()
         row.show = ui.chip(row, "Show me", 62, 20)
         row.show:SetPoint("TOPRIGHT", 0, -8)
         row.show.label:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+        -- the card stays, for the other lines' pages; it steps to the corner so that the page can be seen
         row.show:SetScript("OnClick", function()
-            card:Hide()
             ns.OpenWindow(row.page)
+            if not card.aside then
+                card.aside = true
+                card:ClearAllPoints()
+                card:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -24, 140)
+            end
         end)
         card.rows[i] = row
     end
@@ -124,6 +127,9 @@ function ns.ShowNews(kind)
         end
     end
     card:SetSize(WIDTH, 40 + #news * ROW_H + 46)
+    card.aside = nil
+    card:ClearAllPoints()
+    card:SetPoint("CENTER", 0, 60)
     card:Show()
     ns.db.seenNews = ns.NEWS_VERSION
 end

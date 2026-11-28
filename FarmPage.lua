@@ -22,13 +22,15 @@ local VIEWS = {
         heading = "Best zones", bar = "perHour",
         columns = {
             { key = "name", label = "Zone", x = 10, width = 190, left = true },
-            { key = "time", label = "Time", x = 200, width = 66, help = "Time played in the zone." },
-            { key = "coin", label = "Coin", x = 270, width = 76, help = "Gold looted from mobs, chests and the like." },
-            { key = "items", label = "Items", x = 350, width = 76,
+            { key = "time", label = "Time", x = 210, width = 80, help = "Time played in the zone." },
+            { key = "coin", label = "Coin", x = 300, width = 90, help = "Gold looted from mobs, chests and the like." },
+            { key = "items", label = "Items", x = 400, width = 90,
               help = "What the items looted would sell for, by your price settings: auction or vendor, whichever pays more." },
-            { key = "quests", label = "Quests", x = 430, width = 70, help = "Gold from quests handed in." },
-            { key = "total", label = "Total", x = 504, width = 80, help = "Coin, items and quests." },
-            { key = "perHour", label = "Gold an hour", x = 604, width = 190, left = true, help = "The total for each hour played there." },
+            { key = "quests", label = "Quests", x = 430, width = 70, optional = true,
+              help = "Gold from quests handed in there." },
+            { key = "total", label = "Total", x = 500, width = 84, help = "What was looted there, with quest gold when included." },
+            { key = "perHour", label = "Gold an hour", x = 604, width = 190, left = true,
+              help = "The total for each hour played there, after 30 minutes in the zone." },
         },
     },
     mobs = {
@@ -61,18 +63,18 @@ end
 
 -- Data ---------------------------------------------------------------------------------------------
 
--- Everything a page shows for o = { allChars, group, seconds, sort, view ("zones" or "mobs"), zone }.
+-- Everything a page shows for o = { allChars, group, seconds, sort, view ("zones" or "mobs"), zone, quests }.
 function ns.FarmPageData(o, now)
     local d = {}
-    local scope = { allChars = o.allChars, group = o.group, seconds = o.seconds, sort = "total" }
+    local scope = { allChars = o.allChars, group = o.group, seconds = o.seconds, sort = "total", quests = o.quests }
     local all = ns.FarmZones(scope, now)
     d.coin, d.items, d.quests, d.time, d.kills, d.looted = 0, 0, 0, 0, 0, 0
     for _, z in ipairs(all) do
         d.coin, d.items, d.quests = d.coin + z.coin, d.items + z.items, d.quests + z.quests
         d.time, d.kills, d.looted = d.time + z.time, d.kills + z.kills, d.looted + z.looted
     end
-    d.total = d.coin + d.items + d.quests
-    d.perHour = d.time >= 180 and d.total / (d.time / 3600) or nil
+    d.total = d.coin + d.items + (o.quests and d.quests or 0)
+    d.perHour = d.time >= ns.RATE_AFTER and d.total / (d.time / 3600) or nil
     -- which ones are listed goes by what they made; the table puts them in the order asked for
     scope.sort = o.view == "mobs" and "each" or "total"
     d.list = o.view == "mobs" and ns.FarmMobs(scope, now) or ns.FarmZones(scope, now)
@@ -87,6 +89,11 @@ function ns.FarmPageData(o, now)
         end
         d.mobCount = #ns.FarmMobs(scope, now)
         return d
+    end
+    for _, z in ipairs(all) do
+        if z.perHour and (not d.bestZone or z.perHour > d.bestZone.perHour) then
+            d.bestZone = z
+        end
     end
     -- the zone in detail: the chosen one if it is still listed, else the best
     local zone
@@ -119,6 +126,25 @@ local function makePage(kind)
 
     local function view()
         return kind
+    end
+
+    local function withQuests()
+        return kind == "zones" and ui.chart().zoneQuests == true
+    end
+
+    -- the columns on show: Quests only while quest gold is counted, the others closing up to make room
+    local PLACES = { time = { 200, 66 }, coin = { 270, 76 }, items = { 350, 76 }, total = { 504, 80 } }
+    local function shownColumns()
+        local out = {}
+        for _, column in ipairs(VIEWS[kind].columns) do
+            if not column.optional or withQuests() then
+                column.plain = column.plain or { column.x, column.width }
+                local place = withQuests() and PLACES[column.key] or column.plain
+                column.x, column.width = place[1], place[2]
+                out[#out + 1] = column
+            end
+        end
+        return out
     end
 
     local FILTERS = { time = "time", n = "count", zone = "values", coin = "money", items = "money", quests = "money",
@@ -166,7 +192,7 @@ local function makePage(kind)
         strip.coin = stat(p, bigW + w, w)
         strip.items = stat(p, bigW + 2 * w, w)
         strip.quests = stat(p, bigW + 3 * w, w)
-        local labels = kind == "zones" and { "MADE FROM LOOT AND QUESTS", "PER HOUR", "COIN LOOTED", "ITEMS LOOTED", "QUEST GOLD" }
+        local labels = kind == "zones" and { "MADE FROM LOOT", "PER HOUR", "COIN LOOTED", "ITEMS LOOTED", "BEST AN HOUR" }
             or { "LOOTED FROM MOBS AND NODES", "KILLS", "NODES GATHERED", "BEST EACH", "KINDS" }
         for i, key in ipairs({ "made", "hour", "coin", "items", "quests" }) do
             strip[key].k:SetText(labels[i])
@@ -182,12 +208,16 @@ local function makePage(kind)
         end
         strip.legend = text(p, 9, C.sub)
         strip.legend:SetPoint("TOPLEFT", 104, -49)
-        strip.legend:SetText(kind == "zones" and "|cfff2c14ecoin|r  |cff3987e5items|r  |cffd95926quests|r" or "|cfff2c14ecoin|r  |cff3987e5items|r")
+        strip.legend:SetText("|cfff2c14ecoin|r  |cff3987e5items|r")
     end
 
     local function drawStrip()
         local d = data
-        local parts, total = { d.coin, d.items, d.quests }, d.total
+        local parts, total = { d.coin, d.items, withQuests() and d.quests or nil }, d.total
+        if kind == "zones" then
+            strip.made.k:SetText(withQuests() and "MADE FROM LOOT AND QUESTS" or "MADE FROM LOOT")
+            strip.legend:SetText("|cfff2c14ecoin|r  |cff3987e5items|r" .. (withQuests() and "  |cffd95926quests|r" or ""))
+        end
         if kind == "mobs" then
             parts, total = { d.mobCoin, d.mobItems }, d.mobCoin + d.mobItems
             strip.made.v:SetText(ui.short(total))
@@ -219,8 +249,8 @@ local function makePage(kind)
         strip.coin.s:SetText(d.kills == 1 and "1 kill" or (d.kills .. " kills"))
         strip.items.v:SetText(ui.short(d.items))
         strip.items.s:SetText(d.looted .. " items, at sale value")
-        strip.quests.v:SetText(ui.short(d.quests))
-        strip.quests.s:SetText("handed in")
+        strip.quests.v:SetText(d.bestZone and ui.short(d.bestZone.perHour) or "-")
+        strip.quests.s:SetText(d.bestZone and d.bestZone.name or "after 30 minutes in a zone")
     end
 
     -- The table ------------------------------------------------------------------------------------------
@@ -294,11 +324,29 @@ local function makePage(kind)
         box:SetPoint("TOPRIGHT", -8, -4)
         tbl.clear = sorting:clearButton(p, 52, 18)
         tbl.clear:SetPoint("TOPRIGHT", -194, -4)
-        tbl.headers = {}
-        for i = 1, 7 do
+        if kind == "zones" then
+            tbl.quests = ui.chip(p, "Include quests", 104, 18)
+            tbl.quests:SetPoint("TOPRIGHT", -252, -4)
+            tbl.quests:SetScript("OnClick", function()
+                local on = not ui.chart().zoneQuests
+                ui.chart().zoneQuests = on
+                if not on then
+                    sorting.filters.quests = nil          -- a hidden column neither filters nor sorts
+                    if ui.chart()[SORT] == "quests" then
+                        ui.chart()[SORT] = VIEWS[kind].bar
+                    end
+                end
+                ui.closeMenu()
+                ui.refresh()
+            end)
+            ui.tip(tbl.quests, "Include quests", "Counts quest gold in the zone where each quest was handed in.")
+        end
+        tbl.headers = {}  -- column key -> its heading
+        for _, column in ipairs(VIEWS[kind].columns) do
             local b = CreateFrame("Button", nil, p)
             b.label = text(b, 9, C.sub)
-            tbl.headers[i] = b
+            b.column = column
+            tbl.headers[column.key] = b
         end
         tbl.headLine = p:CreateTexture(nil, "BORDER")
         tbl.headLine:SetPoint("TOPLEFT", 8, -HEAD_ROWS + 2)
@@ -313,16 +361,22 @@ local function makePage(kind)
 
     local function drawTable()
         local v = VIEWS[view()]
-        local columns = v.columns
+        local columns = shownColumns()
+        if tbl.quests then
+            ui.choose(tbl.quests, withQuests())
+        end
         local list = sorting:apply(data.list)
         tbl.clear:SetShown(sorting:active())
         tbl.panel.heading:SetText(v.heading:upper())
         tbl.hint:SetText(view() == "zones" and "Click a zone to see it, a heading to sort" or "Click a heading to sort")
-        for i, header in ipairs(tbl.headers) do
-            local column = columns[i]
-            header:SetShown(column ~= nil)
-            if column then
-                header.column = column
+        local listed = {}
+        for _, column in ipairs(columns) do
+            listed[column.key] = true
+        end
+        for key, header in pairs(tbl.headers) do
+            header:SetShown(listed[key] == true)
+            if listed[key] then
+                local column = header.column
                 header:ClearAllPoints()
                 header:SetPoint("TOPLEFT", column.x, -32)
                 header:SetSize(column.width, 16)
@@ -362,7 +416,7 @@ local function makePage(kind)
                             t:SetPoint("LEFT", column.x + 110 * share + 6, 0)
                             t:SetWidth(90)
                             t:SetJustifyH("LEFT")
-                            t:SetText(row[v.bar] and cell(row, column.key) or (view() == "zones" and "under 3 minutes" or "-"))
+                            t:SetText(row[v.bar] and cell(row, column.key) or (view() == "zones" and "under 30 minutes" or "-"))
                             colored(t, row[v.bar] and C.text or C.sub)
                         else
                             t:SetPoint("LEFT", x, 0)
@@ -379,7 +433,7 @@ local function makePage(kind)
         end
         tbl.empty:SetShown(#list == 0)
         tbl.empty:SetText(#data.list > 0 and ns.NOTHING_MATCHES
-            or "Nothing looted in this time yet. Loot and quest gold are counted from now on, by zone and by mob.")
+            or "Nothing looted in this time yet. Loot is counted from now on, by zone and by mob.")
         local count = view() == "zones" and ns.TOP_ZONES or ns.TOP_MOBS
         local listed = sorting:active() and (#list .. " of " .. #data.list) or tostring(#list)
         tbl.foot:SetText(("%s %s. Each day keeps your best %d."):format(listed, view() == "zones" and "zones" or "mobs and nodes", count))
@@ -391,18 +445,19 @@ local function makePage(kind)
     -- The zone in detail -------------------------------------------------------------------------------------
 
     local FACTS = { { "time", "Time" }, { "perHour", "Per hour" }, { "coin", "Coin" }, { "kills", "Kills" },
-        { "items", "Items" }, { "looted", "Items looted" }, { "quests", "Quests" }, { "average", "Your average" } }
+        { "items", "Items" }, { "looted", "Items looted" }, { "total", "Total" }, { "average", "Your average" } }
 
     local function buildDetail()
         local half = (W - 10) / 2
         detail.panel = ui.panel(page, 0, 0, half, DETAIL_H, "")
-        detail.facts = {}
+        detail.facts, detail.labels = {}, {}
         for i, fact in ipairs(FACTS) do
             local col, rowN = (i - 1) % 2, math.floor((i - 1) / 2)
             local x, y = 10 + col * (half / 2), -36 - rowN * 18
             local k = text(detail.panel, 10.5, C.sub)
             k:SetPoint("TOPLEFT", x, y)
             k:SetText(fact[2])
+            detail.labels[fact[1]] = k
             local v = text(detail.panel, 10.5, C.value, "RIGHT")
             v:SetPoint("TOPRIGHT", detail.panel, "TOPLEFT", x + half / 2 - 22, y)
             detail.facts[fact[1]] = v
@@ -455,7 +510,7 @@ local function makePage(kind)
             return 0
         end
         detail.panel.heading:SetText(z.name:upper())
-        detail.panel.note:SetText(d.rank > 0 and ("#%d of %d zones"):format(d.rank, d.zoneCount) or "")
+        detail.panel.note:SetText(z.perHour and d.rank > 0 and ("#%d of %d zones"):format(d.rank, d.zoneCount) or "")
         local f = detail.facts
         f.time:SetText(ns.FormatPlayed(z.time))
         f.perHour:SetText(z.perHour and ui.short(z.perHour) or "-")
@@ -464,7 +519,8 @@ local function makePage(kind)
         f.kills:SetText(tostring(z.kills))
         f.items:SetText(ui.short(z.items))
         f.looted:SetText(tostring(z.looted))
-        f.quests:SetText(ui.short(z.quests))
+        detail.labels.total:SetText(withQuests() and "Quests" or "Total")
+        f.total:SetText(ui.short(withQuests() and z.quests or z.total))
         f.average:SetText(d.perHour and (ui.short(d.perHour) .. " an hour") or "-")
         -- the last seven days played here
         local days = {}
@@ -553,7 +609,7 @@ local function makePage(kind)
     local function draw()
         local c = ui.chart()
         data = ns.FarmPageData({ allChars = c.all, group = ns.ViewedGroup(), seconds = ui.seconds(),
-            view = view(), zone = c.farmZone }, time())
+            view = view(), zone = c.farmZone, quests = withQuests() }, time())
         drawStrip()
         local tableH = drawTable()
         local y = -(STRIP_H + 12 + tableH + 12)
@@ -566,7 +622,7 @@ end
 
 local zonesBuild, zonesDraw, zonesHeight = makePage("zones")
 ns.AddPage({ key = "farm", label = "Zones", order = 3, icon = "Interface\\Icons\\INV_Misc_Map_01",
-    sub = "Where you make your gold: loot and quest gold by zone, and gold for each hour played there.",
+    sub = "Where you make your gold: what you loot in each zone, and gold for each hour played there.",
     build = zonesBuild, draw = zonesDraw, height = zonesHeight })
 
 local mobsBuild, mobsDraw, mobsHeight = makePage("mobs")

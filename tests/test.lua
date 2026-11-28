@@ -1,13 +1,13 @@
 -- Loads the addon against a small imitation of the game and checks it. Run from the addon folder.
 
-local FILES = { "Core", "Categories", "Prices", "Value", "Scan", "Pending", "Guide", "Identity", "History", "Characters", "Mail", "Sales", "Ledger", "Farm", "Toast", "Alerts", "Display", "Window", "Tables", "OverviewPage", "SpendingPage", "FarmPage", "ItemsPage", "News", "Buttons", "Options", "Slash", "Public" }
+local FILES = { "Core", "Categories", "Prices", "Value", "Scan", "Pending", "Guide", "Identity", "History", "Characters", "Mail", "Sales", "Ledger", "Farm", "LootLog", "Toast", "Alerts", "Display", "Window", "Tables", "Sorter", "OverviewPage", "SpendingPage", "FarmPage", "ItemsPage", "LootPage", "StatsPage", "News", "Buttons", "Options", "Slash", "Public" }
 
 -- The imitation ---------------------------------------------------------------------------------
 
 local link
 local frames, printed, timers, bags, items, requested, durability, owned, inbox, queries, clock, purse, outbox, played, xp, level, xpMax, postage, tickers, cursorX, repairCost, realm, guid, faction, rules
 
-time = function() return clock or 1000000 end
+time = function(t) if t then return os.time(t) end return clock or 1000000 end
 date = os.date
 
 -- A frame that remembers what matters and accepts any other call. Unknown methods must start with a
@@ -66,7 +66,7 @@ end
 
 local function world()
     frames, printed, timers, bags, items, requested, durability = {}, {}, {}, {}, {}, {}, {}
-    for _, g in ipairs({ "Auctionator", "TSM_API", "AucAdvanced", "DaylightUI", "LibStub", "MilkMoney", "MilkMoneyDB", "MilkMoneyCharDB", "MilkMoneyHistory", "MilkMoneyWindow", "MilkMoneyMinimapButton", "MilkMoneyToast", "C_AuctionHouse", "MilkMoneyFrame", "MilkMoneySellButton", "MerchantFrame", "MilkMoneyNews", "RXPCData", "GetQuestReward", "GetNumQuestRewards", "GetQuestItemLink", "GetQuestItemInfo", "C_QuestLog" }) do
+    for _, g in ipairs({ "Auctionator", "TSM_API", "AucAdvanced", "DaylightUI", "LibStub", "MilkMoney", "MilkMoneyDB", "MilkMoneyCharDB", "MilkMoneyHistory", "MilkMoneyWindow", "MilkMoneyMinimapButton", "MilkMoneyToast", "C_AuctionHouse", "MilkMoneyFrame", "MilkMoneySellButton", "MilkMoneySorter", "GetTime", "InRepairMode", "UnitClass", "IsFishingLoot", "C_Spell", "C_PlayerInteractionManager", "ClickSendMailItemButton", "ClickTradeButton", "GetTradePlayerItemInfo", "IsAnyBagOpen", "ContainerFrameCombinedBags", "ContainerFrame1", "MerchantFrame", "MilkMoneyNews", "RXPCData", "GetQuestReward", "GetNumQuestRewards", "GetQuestItemLink", "GetQuestItemInfo", "C_QuestLog" }) do
         _G[g] = nil
     end
     function CreateFrame(kind, name, parent, template)
@@ -111,7 +111,10 @@ local function world()
             Settings.pages[name] = page
             return { GetID = function() return 7 end }
         end,
-        RegisterCanvasLayoutSubcategory = function(_, page, name) Settings.pages[name] = page end,
+        RegisterCanvasLayoutSubcategory = function(_, page, name)
+            Settings.pages[name] = page
+            return { GetID = function() return name == "Sorting window" and 8 or 9 end }
+        end,
         RegisterAddOnCategory = function() end,
         OpenToCategory = function(id) opened[#opened + 1] = id end,
         opened = opened,
@@ -158,6 +161,7 @@ local function world()
     GetSendMailMoney = function() return outbox.money end
     GetSendMailCOD = function() return outbox.cod end
     SendMail = function() end
+    TakeInboxMoney, AutoLootMailItem = function() end, function() end
     hooksecurefunc = function(owner, name, hook)
         if type(owner) == "string" then
             owner, name, hook = _G, owner, name
@@ -225,7 +229,7 @@ local function load(saved, char, history)
     local fire = ns.eventFrame.scripts.OnEvent
     function ns.fire(event, ...)
         if ns.eventFrame.events[event] then fire(ns.eventFrame, event, ...) end
-        for _, f in ipairs({ ns.pendingFrame, ns.salesFrame, ns.mailFrame, ns.ledgerFrame, ns.farmFrame, ns.sellFrame, ns.alertsFrame }) do
+        for _, f in ipairs({ ns.pendingFrame, ns.salesFrame, ns.mailFrame, ns.ledgerFrame, ns.farmFrame, ns.sorterFrame, ns.alertsFrame }) do
             if f.events[event] then f.scripts.OnEvent(f, event, ...) end
         end
     end
@@ -466,6 +470,51 @@ test("an item still loading when login settles doesn't hold Today back until the
     clock = nil
 end)
 
+test("mail: a price lookup that answers 'item loaded' at once doesn't read the mailbox inside itself", function()
+    world() haul()
+    local ns = load()
+    -- as seen in game: Auctionator asks for the item's data, and the game reports it loaded before the call returns
+    local depth, deepest, lookups = 0, 0, 0
+    auctionator({ [2318] = 40 })
+    local price = Auctionator.API.v1.GetAuctionPriceByItemLink
+    Auctionator.API.v1.GetAuctionPriceByItemLink = function(caller, l)
+        lookups, depth = lookups + 1, depth + 1
+        deepest = math.max(deepest, depth)
+        if depth < 40 then ns.fire("ITEM_DATA_LOAD_RESULT", 2318, true) end   -- (the game has no such limit)
+        depth = depth - 1
+        return price(caller, l)
+    end
+    -- a letter with an item that is known, and one still loading
+    inbox = { { from = "Friend", subject = "Goods", money = 0, days = 30, items = { { 2318, 5 }, { 9001, 1 } } } }
+    ns.fire("MAIL_SHOW")
+    timers = {}
+    ns.fire("MAIL_INBOX_UPDATE")
+    eq(deepest, 1)
+    eq(ns.boxUnknown, true)
+    -- the mailbox updates again while that item is still loading: this is where it ran away in game
+    ns.fire("MAIL_INBOX_UPDATE")
+    eq(deepest, 1)
+    -- the missing item arrives later: the mailbox is read again, once, a moment afterwards
+    items[9001] = { name = "Late Herb", class = 7, sub = 9, sell = 1, quality = 1 }
+    ns.fire("ITEM_DATA_LOAD_RESULT", 9001, true)
+    ns.fire("ITEM_DATA_LOAD_RESULT", 9001, true)
+    eq(ns.boxUnknown, true)                                 -- not from inside the event
+    local before = lookups
+    for _ = 1, 6 do runTimers() end
+    eq(deepest, 1)
+    eq(ns.boxUnknown, false)
+    assert(lookups > before and lookups < before + 40, lookups - before)
+    for _ = 1, 3 do runTimers() end
+    eq(#timers, 0)                                          -- and it settles: no reading over and over
+    -- closed again before the moment is up: nothing is read
+    ns.boxUnknown = true
+    ns.fire("ITEM_DATA_LOAD_RESULT", 9001, true)
+    ns.fire("MAIL_CLOSED")
+    before = lookups
+    runTimers()
+    eq(lookups, before)
+end)
+
 test("caged pets are skipped", function()
     world()
     bags[0] = { { itemID = 82800, hyperlink = "|cff0070dd|Hbattlepet:1:25:3|h[Pet]|h|r", stackCount = 1, quality = 3 } }
@@ -537,6 +586,77 @@ test("prices from Daylight UI", function()
     DaylightUI.AuctionPrices = nil                          -- its Auction House module is off
     eq(#ns.AvailableSources(), 0)
     eq(ns.AuctionPrice(link(2318), 2318), nil)
+    clock = nil
+end)
+
+test("an item with a random ending is priced as that ending, never as the cheapest of them all", function()
+    world() haul()
+    clock = 1000000
+    define(15260, "Stone Hammer", 2, 5, 11556, 2)
+    local tiger = "|cff1eff00|Hitem:15260::::::::33:::::1:12727:|h[Stone Hammer of the Tiger]|h|r"
+    local asked, paired = {}, true
+    daylight({})
+    DaylightUI.AuctionPrices.Item = function(what)
+        asked[#asked + 1] = what
+        if what == tiger and paired then
+            return 39900, clock - 3600
+        end
+        return 11540, clock - 3600      -- by id, or an ending it can't place: the cheapest of every ending
+    end
+    local ns = load()
+    asked = {}
+    local price, source = ns.AuctionPrice(tiger, 15260)
+    eq(price, 39900) eq(source.key, "daylight")
+    eq(asked[1], tiger)
+    paired = false                                          -- it can't tell which ending: no price of ours
+    eq(ns.AuctionPrice(tiger, 15260), nil)
+    -- so another addon's price for that ending counts, though it is older
+    auctionator({ [15260] = 21547 }, { [15260] = 2 })
+    price, source = ns.AuctionPrice(tiger, 15260)
+    eq(price, 21547) eq(source.key, "auctionator")
+    -- the plain hammer is asked for by id, as before
+    Auctionator = nil
+    asked = {}
+    eq(ns.AuctionPrice("|cff1eff00|Hitem:15260::::::::33:::::::|h[Stone Hammer]|h|r", 15260), 11540)
+    eq(#asked, 1) eq(asked[1], 15260)
+    clock = nil
+end)
+
+test("of two scans on one day the later one wins, whichever addon made it", function()
+    world() haul()
+    clock = 100 * 86400 + 20 * 3600
+    local lows = {}
+    local function install()
+        auctionator({ [2318] = 40 }, { [2318] = 0 })
+        Auctionator.Database = { SetPrice = function(_, key, price) lows[key] = price end,
+            GetPrice = function(_, key) return lows[key] end }
+        Auctionator.Utilities = { DBKeyFromLink = function(l, back) back({ l:match("item:(%d+)") }) end }
+    end
+    daylight({ [2318] = 55 }, { [2318] = clock - 3600 })
+    install()
+    local ns = load()
+    local function from()
+        local price, source = ns.AuctionPrice(link(2318), 2318)
+        return source.key .. " " .. price
+    end
+    lows["2318"] = 40
+    eq(from(), "auctionator 40")                            -- saved before it was watched: the list's order
+    Auctionator.Database:SetPrice("2318", 40)               -- scanned now: after Daylight UI's, an hour ago
+    eq(lows["2318"], 40)
+    eq(from(), "auctionator 40")
+    clock = clock + 1800                                    -- then Daylight UI scans
+    local seen = clock - 60
+    DaylightUI.AuctionPrices.Item = function() return 55, seen end
+    eq(from(), "daylight 55")
+    clock = clock + 1800                                    -- and Auctionator again
+    Auctionator.Database:SetPrice("2318", 40)
+    eq(from(), "auctionator 40")
+    -- the moments are kept over a reload, for two days
+    local saved = ns.LoadPriceTimes({ ["2318"] = clock - 100, old = clock - 3 * 86400, bad = "x" })
+    eq(saved["2318"], clock - 100) eq(saved.old, nil) eq(saved.bad, nil)
+    -- an earlier date never beats a later one, whatever moment was noted
+    auctionator({ [2318] = 40 }, { [2318] = 2 })
+    eq(from(), "daylight 55")
     clock = nil
 end)
 
@@ -695,7 +815,7 @@ test("every settings control works", function()
         pages = pages + 1
         page.scripts.OnShow(page)
     end
-    eq(pages, 2)
+    eq(pages, 3)
     local sliders, checks, clicks = 0, 0, 0
     for i = 1, #frames do
         local f = frames[i]
@@ -732,24 +852,6 @@ test("a checkbox changes what is counted", function()
     end
     eq(ns.result.total, 0)
     eq(ns.frame.shown, false)
-end)
-
-test("ignored items list", function()
-    world() haul()
-    local ns = load()
-    ns.OpenWindow("sell")
-    GetCursorInfo = function() return "item", 2318, link(2318) end
-    for _, f in ipairs(frames) do
-        if f.kind == "Button" and f.scripts.OnReceiveDrag then f.scripts.OnReceiveDrag(f) end
-    end
-    eq(ns.db.ignored[2318], "Light Leather")
-    ns.db.chart.tab = "sell"
-    local sold
-    for _, f in ipairs(frames) do
-        if f.kind == "Button" and f.text == "Sell" and f.parent.row and f.parent.row.itemID == 2318 then f.scripts.OnClick(f) sold = true end
-    end
-    assert(sold)
-    eq(next(ns.db.ignored), nil)
 end)
 
 local function auction(id, itemID, qty, price, sold)
@@ -903,6 +1005,40 @@ test("part of a stack sells, and suffixed gear is recognised", function()
     seeMail(ns, { letter("Light Leather", 400, 4, 30), letter("Bandit Boots of the Owl", 2000, 1, 30) })
     eq(pending(ns), "570+0+2280")
     clock = nil
+end)
+
+test("an auction that comes back by mail stops counting as pending, once", function()
+    world() haul()
+    AUCTION_EXPIRED_MAIL_SUBJECT = "Auction expired: %s"
+    AUCTION_REMOVED_MAIL_SUBJECT = "Auction cancelled (really): %s"
+    local ns = load()
+    clock = 1000000
+    seeAuctions(ns, { auction(1, 2318, 10, 100), auction(2, 2318, 5, 100), auction(3, 2447, 1, 500),
+        auction(4, 2318, 10, 100) })
+    eq(pending(ns), "2850+0+0")
+    clock = clock + 3600
+    local function back(subject, itemID, count, days)
+        return { subject = subject, money = 0, days = days or 30, items = { { itemID, count } } }
+    end
+    local expired = back("Auction expired: Light Leather", 2318, 5)
+    -- other letters with the same item change nothing
+    seeMail(ns, { back("Leather for you", 2318, 10) })
+    eq(pending(ns), "2850+0+0")
+    seeMail(ns, { expired })                                -- the stack of five, not one of ten
+    eq(pending(ns), "2375+0+0")
+    seeMail(ns, { expired })                                -- the same letter, looked at again
+    eq(pending(ns), "2375+0+0")
+    seeMail(ns, { expired, back("Auction cancelled (really): Light Leather", 2318, 10) })
+    eq(pending(ns), "1425+0+0")
+    seeMail(ns, {})                                         -- collected
+    eq(pending(ns), "1425+0+0")
+    -- the auction house, looked at since, already leaves a returned one out: its letter takes no other
+    seeAuctions(ns, { auction(4, 2318, 10, 100), auction(3, 2447, 1, 500) })
+    clock = clock + 60
+    seeMail(ns, { back("Auction expired: Light Leather", 2318, 10, 30 - 600 / 86400) })
+    eq(pending(ns), "1425+0+0")
+    clock = nil
+    AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT = nil, nil
 end)
 
 test("other letters are ignored, and nothing is read while closed", function()
@@ -1261,46 +1397,6 @@ test("the window with nothing recorded, one sample, and a flat line", function()
     for _, f in ipairs(frames) do
         if f.y1 then assert(f.y1 == f.y1 and f.y1 < 1 / 0, "number") end
     end
-end)
-
-test("the window: what to sell, with a button to keep each", function()
-    world() haul()
-    local ns = load()
-    local all = ns.SellList("all")
-    local names = {}
-    for _, row in ipairs(all) do names[#names + 1] = row.name .. ":" .. row.where end
-    eq(table.concat(names, ","), "Light Leather:auction,Silk Bandage:vendor,Peacebloom:auction,Cracked Bill:vendor")
-    eq(#ns.SellList("vendor"), 2) eq(ns.SellList("auction")[1].name, "Light Leather")
-    ns.OpenWindow("sell")
-    local function shownRows()
-        local out = {}
-        for _, f in ipairs(frames) do
-            if f.row and f.shown and f.cells and f.cells.keep then out[#out + 1] = f end
-        end
-        return out
-    end
-    local rows = shownRows()
-    eq(#rows, 4)
-    assert(rows[1].cells.name.text:find("[Light Leather]", 1, true)) eq(rows[1].cells.count.text, "30")
-    eq(rows[1].cells.where.text, "Auction") eq(rows[1].cells.category.text, "Leather")
-    local before = ns.result.total
-    rows[1].cells.keep.scripts.OnClick(rows[1].cells.keep)     -- keep the leather
-    eq(ns.db.ignored[2318], "Light Leather")
-    assert(ns.result.total < before)
-    eq(#shownRows(), 4)                                     -- still listed, as kept
-    rows = shownRows()
-    eq(rows[1].cells.where.text, "Kept") eq(rows[1].cells.keep.text, "Sell")
-    eq(#ns.SellList("kept"), 1)
-    rows[1].cells.keep.scripts.OnClick(rows[1].cells.keep)     -- sell it after all
-    eq(ns.db.ignored[2318], nil)
-    eq(ns.result.total, before)
-    eq(shownRows()[1].cells.keep.text, "Keep")
-    for _, f in ipairs(frames) do                               -- the filter buttons
-        if f.kind == "Button" and f.text == "To vendor" and f.scripts.OnClick then f.scripts.OnClick(f) end
-    end
-    eq(#shownRows(), 2)
-    rows = shownRows()
-    rows[1].scripts.OnEnter(rows[1]) rows[1].scripts.OnLeave(rows[1])
 end)
 
 test("the window: best sellers and its buttons", function()
@@ -1837,7 +1933,9 @@ test("attachments that are still loading are read again", function()
     ns.fire("MAIL_SHOW") ns.fire("MAIL_INBOX_UPDATE")
     eq(mailed(ns, ns.CharKey()), "0/0/0")
     define(2318, "Light Leather", 7, 6, 15)
+    timers = {}
     ns.fire("ITEM_DATA_LOAD_RESULT", 2318, true)
+    runTimers()                                             -- a moment later, never from inside the news itself
     eq(mailed(ns, ns.CharKey()), "380/150/0")
 end)
 
@@ -1909,6 +2007,242 @@ test("reasons given before the gold changes", function()
     clock = clock + 10
     pay(ns, 99)
     eq(ledgerText(ns):match("earned:.*"), "earned:loot=12,other=99,quests=1500")
+    clock = nil
+end)
+
+test("gold from your own characters' mail is no income, even when the letter is gone before the gold arrives", function()
+    for _, take in ipairs({ "silent", "TakeInboxMoney", "AutoLootMailItem" }) do
+        world() haul()
+        local ns = load(nil, nil, others())
+        ns.fire("MAIL_SHOW")
+        local mine = { from = "Alt Last", subject = "Takings", money = 400, days = 30 }
+        local sale = letter("Peacebloom", 1000, 5, 30)
+        local gift = { from = "Friend", subject = "Hi", money = 70, days = 30 }
+        inbox = { mine, sale, gift }
+        ns.fire("MAIL_INBOX_UPDATE")
+        -- as a mail addon collects: the call, the mailbox updates without the letter, and only then the gold
+        local function collect(entry, money)
+            if take ~= "silent" then
+                for i, l in ipairs(inbox) do
+                    if l == entry then _G[take](i) end
+                end
+            end
+            for i, l in ipairs(inbox) do
+                if l == entry then table.remove(inbox, i) break end
+            end
+            ns.fire("MAIL_INBOX_UPDATE")
+            pay(ns, money)
+        end
+        collect(mine, 400)
+        collect(sale, 950)
+        collect(gift, 70)
+        eq(ledgerText(ns), "spent: earned:auction=950,mail=70", take)
+    end
+end)
+
+test("a letter this account sent is known by what was sent, whatever name the mailbox shows", function()
+    world() haul()
+    local ns = load(nil, nil, others())
+    -- the alt sent this character 5s: recorded as it was sent
+    ns.history.ownGold = { { to = ns.CharKey(), gold = 500, subject = "Takings", t = time() } }
+    ns.fire("MAIL_SHOW")
+    inbox = { { from = "Alt", subject = "Takings", money = 500, days = 30 },
+              { from = "Stranger", subject = "Takings", money = 900, days = 30 } }
+    ns.fire("MAIL_INBOX_UPDATE")
+    TakeInboxMoney(1) table.remove(inbox, 1) ns.fire("MAIL_INBOX_UPDATE") pay(ns, 500)
+    eq(ledgerText(ns), "spent: earned:")
+    -- one record answers for one letter: the same again from nowhere is not ours
+    inbox = { { from = "Nobody", subject = "Takings", money = 500, days = 30 } }
+    ns.fire("MAIL_INBOX_UPDATE")
+    TakeInboxMoney(1) inbox = {} ns.fire("MAIL_INBOX_UPDATE") pay(ns, 500)
+    eq(ledgerText(ns), "spent: earned:mail=500")
+    -- sending gold to your own character records it
+    ns.history.ownGold = nil
+    outbox = { money = 1000, cod = 0, items = {} }
+    SendMail("Alt", "Gold", "")
+    ns.fire("MAIL_SEND_SUCCESS")
+    eq(#ns.history.ownGold, 1) eq(ns.history.ownGold[1].gold, 1000) eq(ns.history.ownGold[1].to, "Player-1-ALT")
+    outbox = { money = 300, cod = 0, items = {} }
+    SendMail("Stranger", "Gift", "")
+    ns.fire("MAIL_SEND_SUCCESS")
+    eq(#ns.history.ownGold, 1)
+    -- old records are forgotten, damaged ones dropped
+    local again = load(nil, nil, { ownGold = { { to = "x", gold = 1, subject = "a", t = time() - 40 * 86400 }, 5,
+        { to = "y", gold = 2, subject = "b", t = time() } } })
+    eq(#again.history.ownGold, 1)
+end)
+
+test("Stats shows auction takings from the sale letters, past ones too, and never twice", function()
+    world() haul()
+    clock = 100 * 86400
+    local ns = load()
+    local function day(ago) return os.date("%Y-%m-%d", clock - ago * 86400) end
+    local char = ns.CharData()
+    -- two days ago the gold was filed as mail; yesterday it was filed rightly: the sale letters know both
+    char.ledger[day(2)] = { earned = { mail = 950, vendor = 100 }, spent = {}, played = 0, xp = 0 }
+    char.ledger[day(1)] = { earned = { auction = 400 }, spent = {}, played = 0, xp = 0 }
+    ns.RecordSale("a", "Peacebloom", 5, 950, clock - 2 * 86400)
+    ns.RecordSale("a", "Light Leather", 2, 400, clock - 86400)
+    ns.RecordSale("v", "Junk", 1, 100, clock - 2 * 86400)   -- vendor sales stay with the gold entries
+    ns.RecordSale("a", "Silk", 1, 7000, clock - 60 * 86400) -- before any gold entry
+    local function auctionOf(o)
+        for _, entry in ipairs(ns.GoldSources(o, clock)) do
+            if entry.label == "Auction sales" then return entry.copper end
+        end
+        return 0
+    end
+    eq(auctionOf({ allChars = false, seconds = 7 * 86400 }), 1350)
+    eq(auctionOf({ allChars = false }), 8350)
+    local _, sum = ns.GoldSources({ allChars = false }, clock)
+    eq(sum, 8450)
+    local earned = ns.StatSeries("earned", { allChars = false }, clock)
+    eq(earned[#earned][2], 8450)                            -- the chart agrees with the list
+    assert(#earned > 60, #earned)                           -- and starts at the first sale
+    earned = ns.StatSeries("earned", { allChars = false, seconds = 7 * 86400 }, clock)
+    eq(earned[#earned][2], 1450)
+    local spent = ns.StatSeries("spent", { allChars = false }, clock)
+    eq(spent[#spent][2], 0)
+    -- another character's sales count with All only, and only if ticked
+    ns.history.chars["Player-1-ALT"] = { samples = {}, ledger = {}, farm = {}, group = ns.CharData().group, include = true,
+        sales = { [day(1)] = { Wool = { aq = 1, ac = 60, vq = 0, vc = 0 } } } }
+    eq(auctionOf({ allChars = false }), 8350)
+    eq(auctionOf({ allChars = true, group = ns.CharData().group }), 8410)
+    ns.SetIncluded("Player-1-ALT", false)
+    eq(auctionOf({ allChars = true, group = ns.CharData().group }), 8350)
+    clock = nil
+end)
+
+test("Stats leaves mail out of what was earned, and opens on all time", function()
+    world() haul()
+    clock = 100 * 86400
+    local ns = load()
+    ns.CharData().ledger[os.date("%Y-%m-%d", clock - 40 * 86400)] =
+        { earned = { auction = 3000, mail = 90000, quests = 100 }, spent = { mail = 50 }, played = 0, xp = 0 }
+    local o = { allChars = false }
+    ns.RecordSale("a", "Thing", 1, 3000, clock - 40 * 86400)  -- the sale letter behind the auction gold
+    local sources, sum = ns.GoldSources(o, clock)
+    eq(sum, 3100)
+    for _, entry in ipairs(sources) do assert(not entry.label:find("Mail", 1, true), entry.label) end
+    local earned = ns.StatSeries("earned", o, clock)
+    eq(earned[#earned][2], 3100)
+    local spent = ns.StatSeries("spent", o, clock)
+    eq(spent[#spent][2], 50)                                -- gold mailed away or paid on delivery is spent
+    -- Stats has its own time range, all to begin with; the other pages keep theirs
+    ns.OpenWindow("stats")
+    eq(ns.db.chart.statsRange, "all") eq(ns.db.chart.range, "month")
+    eq(ns.ui.seconds(), nil)
+    local listed = false
+    for _, f in ipairs(frames) do
+        if f.kind == "FontString" and f.text == "Quests" and f.shown ~= false then listed = true end
+        assert(f.kind ~= "FontString" or f.text ~= "Mail from others" or f.shown == false)
+    end
+    assert(listed)
+    local function range(label)
+        for _, f in ipairs(frames) do
+            if f.kind == "Button" and f.text == label and f.scripts.OnClick and f.width == 64 then
+                f.scripts.OnClick(f) return
+            end
+        end
+        error("no range " .. label)
+    end
+    range("Week")
+    eq(ns.db.chart.statsRange, "week") eq(ns.db.chart.range, "month")
+    ns.OpenWindow("spending")
+    eq(ns.ui.seconds(), 30 * 86400)
+    range("Day")
+    eq(ns.db.chart.range, "day") eq(ns.db.chart.statsRange, "week")
+    ns.OpenWindow("stats")
+    eq(ns.ui.seconds(), 7 * 86400)                          -- remembered
+    clock = nil
+end)
+
+test("Overview and Stats count the same earnings: auctions from the sale letters, never mail", function()
+    world() haul()
+    clock = 100 * 86400
+    local ns = load()
+    local today = os.date("%Y-%m-%d", clock)
+    -- as saved: auction takings and an alt's gold both noted as mail
+    ns.CharData().ledger[today] = { earned = { mail = 10555, vendor = 5060, quests = 100 }, spent = { repairs = 200, mail = 30 }, played = 3600, xp = 0 }
+    ns.RecordSale("a", "Medium Leather", 60, 8000, clock)
+    local stored = ns.CharData().ledger[today]
+    local o = { allChars = false, seconds = 86400 }
+    local totals = ns.LedgerTotals(ns.Ledgers(false), 86400, clock)
+    eq(totals.earned.auction, 8000) eq(totals.earned.mail, nil) eq(totals.earnedTotal, 13160)
+    eq(totals.spentTotal, 230) eq(totals.net, 12930)        -- gold mailed away is still spent
+    local d = ns.OverviewData(o, clock)
+    eq(d.today.earnedTotal, 13160) eq(d.range.earnedTotal, 13160)
+    eq(d.days[#d.days].earned, 13160)
+    eq(d.records.bestDay.net, 12930)
+    local _, sum = ns.GoldSources(o, clock)
+    eq(sum, 13160)
+    local list = ns.Slices(totals.earned, ns.earnCategories)
+    eq(list[1].label .. "," .. list[2].label .. "," .. list[3].label, "Auction sales,Vendor sales,Quests")
+    for _, category in ipairs(ns.earnCategories) do assert(category.key ~= "mail") end
+    -- what is stored is as it was
+    eq(ns.CharData().ledger[today], stored) eq(stored.earned.mail, 10555) eq(stored.earned.auction, nil)
+    clock = nil
+end)
+
+test("what is taken from the mail stops counting once it arrives, though the mailbox never says it changed", function()
+    world() haul()
+    TakeInboxItem = function() end
+    local carried = {}
+    C_Item.GetItemCount = function(id) return carried[id] or 0 end
+    clock = 1000000
+    local ns = load()
+    local function box() local b = ns.CharData().box return b.value, b.gold end
+    local function letters()
+        return {
+            { subject = "Stacks", money = 0, days = 30, items = { { 2318, 10 }, { 2318, 10 } } },
+            { subject = "Herb", money = 700, days = 30, items = { { 2447, 1 } } },
+            letter("Light Leather", 1000, 10, 30),
+        }
+    end
+    inbox = letters()
+    ns.fire("MAIL_SHOW") ns.fire("MAIL_INBOX_UPDATE") runTimers()
+    local full, gold = box()
+    assert(full > 0) eq(gold, 700) eq(ns.char.mail, 950)
+    local stack = ns.CharData().box.items[2318].value / 2
+    -- asked for, not yet arrived: still in the mail
+    TakeInboxItem(1, 1) TakeInboxItem(1, 2)
+    ns.fire("BAG_UPDATE_DELAYED")
+    eq(box(), full)
+    ns.fire("MAIL_CLOSED")                                  -- shut before the game says anything
+    carried[2318] = 10                                      -- one arrives
+    ns.fire("BAG_UPDATE_DELAYED")
+    eq(box(), full - stack)
+    carried[2318] = 20                                      -- and the other
+    ns.fire("BAG_UPDATE_DELAYED")
+    eq(box(), full - 2 * stack)
+    ns.fire("BAG_UPDATE_DELAYED")                           -- nothing comes off twice
+    eq(box(), full - 2 * stack)
+    -- a whole letter, gold and all
+    AutoLootMailItem(2)
+    carried[2447] = 1
+    ns.fire("BAG_UPDATE_DELAYED")
+    pay(ns, 700)
+    local value, left = box()
+    eq(value, 0) eq(left, 0) eq(ns.char.mail, 950)
+    -- auction gold
+    TakeInboxMoney(3) pay(ns, 950)
+    eq(ns.char.mail, 0)
+    -- a look at the mailbox that already leaves it out: nothing more comes off
+    carried = {}
+    inbox = letters()
+    ns.fire("MAIL_SHOW") ns.fire("MAIL_INBOX_UPDATE") runTimers()
+    TakeInboxItem(1, 2)
+    inbox = { { subject = "Stacks", money = 0, days = 30, items = { { 2318, 10 } } } }
+    ns.fire("MAIL_INBOX_UPDATE") runTimers()
+    local after = box()
+    carried[2318] = 10
+    ns.fire("BAG_UPDATE_DELAYED")
+    eq(box(), after)
+    -- and one the game refuses never comes off, whatever arrives much later
+    TakeInboxItem(1, 1)
+    clock = clock + 60
+    carried[2318] = 99
+    ns.fire("BAG_UPDATE_DELAYED")
+    eq(box(), after)
     clock = nil
 end)
 
@@ -2119,12 +2453,16 @@ test("slices of the ring", function()
     local ns = load()
     local list, sum = ns.Slices({ repairs = 300, vendor = 0, fees = 100, other = 600 }, ns.spendCategories)
     eq(sum, 1000) eq(#list, 3)
-    eq(list[1].key, "repairs") eq(list[1].from, 0) eq(list[1].to, 108)
-    eq(list[2].key, "fees") eq(list[3].to, 360)
-    eq(ns.SliceAt(list, 0, 80).key, "repairs")              -- straight up
-    eq(ns.SliceAt(list, 80, 0).key, "repairs")              -- to the right: 90 degrees
-    eq(ns.SliceAt(list, 69, -40).key, "fees")               -- 120 degrees
-    eq(ns.SliceAt(list, -80, 0).key, "other")
+    -- largest first, clockwise from the top: other 0-216 degrees, repairs to 324, fees to 360
+    eq(list[1].key .. "," .. list[2].key .. "," .. list[3].key, "other,repairs,fees")
+    eq(list[1].from, 0) eq(math.floor(list[1].to + 0.5), 216) eq(math.floor(list[3].to + 0.5), 360)
+    eq(ns.SliceAt(list, 0, 80).key, "other")                -- straight up
+    eq(ns.SliceAt(list, 69, -40).key, "other")              -- 120 degrees
+    eq(ns.SliceAt(list, -80, 0).key, "repairs")             -- to the left: 270 degrees
+    eq(ns.SliceAt(list, -20, 77).key, "fees")               -- 345 degrees
+    -- a category keeps its color wherever it stands
+    local alone = ns.Slices({ repairs = 1 }, ns.spendCategories)
+    eq(list[2].color, alone[1].color)
     eq(ns.SliceAt(list, 0, 10), nil)                        -- the hole in the middle
     eq(ns.SliceAt(list, 0, 200), nil)
     eq(#ns.Slices({}, ns.spendCategories), 0)
@@ -2142,16 +2480,16 @@ test("the spending page", function()
         return table.concat(out, "|")
     end
     local all = texts()
-    assert(all:find("Earned 9s, spent 4s, net %+5s"), all)
-    assert(all:find("gold %+2s 50c an hour, experience 2%.0k an hour"), all)
+    assert(not all:find("Earned 9s, spent", 1, true) and not all:find("an hour, experience", 1, true), all)  -- no line of totals
+    assert(not all:find("Per hour means per hour played", 1, true), all)       -- nor a note along the foot
     assert(all:find("Repairs|3s|75%%"), all)
     local lines = 0
     for _, f in ipairs(frames) do if f.kind == "Line" and f.shown and f.thickness ~= 2 and f.color then lines = lines + 1 end end
     assert(lines > 340 and lines < 360, lines)              -- a ring with gaps between slices
-    for _, f in ipairs(frames) do
-        if f.text == "Earned" and f.kind == "Button" then f.scripts.OnClick(f) end
+    for _, f in ipairs(frames) do  -- spending only: no Spent and Earned tabs, and nothing earned in the ring
+        assert(not (f.kind == "Button" and f.shown ~= false and (f.text == "Earned" or f.text == "Spent")))
     end
-    assert(texts():find("Loot|9s|100%%"), texts())
+    assert(not texts():find("Loot|9s", 1, true), texts())
     for _, f in ipairs(frames) do
         if f.width == 208 and f.scripts.OnEnter then
             f.scripts.OnEnter(f)
@@ -2259,13 +2597,9 @@ test("the gain setting and the bags plugin agree", function()
     eq(ns.GainText(0), "any amount") eq(strip(ns.GainText(2000)), "20s")
 end)
 
-test("the Items page: keep or sell, and kept items that are not in the bags", function()
+test("the threshold's steps, and a kept item is left alone by the bags plugin", function()
     world() haul()
     local ns = load()
-    ns.OpenWindow("sell")
-    local function find(text, kind)
-        for _, f in ipairs(frames) do if f.text == text and (not kind or f.kind == kind) then return f end end
-    end
     -- the threshold lives in the settings now; its steps still read well
     eq(ns.GainText(0), "any amount") eq(strip(ns.GainText(2000)), "20s")
     eq(ns.GAIN_STEPS[ns.GainStep(1900)], 2000)
@@ -2273,28 +2607,6 @@ test("the Items page: keep or sell, and kept items that are not in the bags", fu
     ns.Ignore(2318, link(2318))
     eq(shown(ns):match("To auction=[^,]*"), "To auction=2s 85c")
     eq(MilkMoney.Where(link(2318), 2318, 20), nil)
-    ns.db.ignored[2318] = nil
-    ns.ApplySettings()
-    -- drop one on the page to keep it
-    GetCursorInfo = function() return "item", 2447, link(2447) end
-    local drop = find("Drop an item here to keep it")
-    drop.scripts.OnReceiveDrag(drop)
-    eq(ns.db.ignored[2447], "Peacebloom")
-    GetCursorInfo = function() end
-    drop.scripts.OnClick(drop)                              -- nothing on the cursor: nothing happens
-    -- kept items that are not in the bags are listed under Kept, and can be sold (counted) again
-    ns.db.ignored[999] = "Old Thing"
-    local kept = ns.SellList("kept")
-    eq(#kept, 2) eq(kept[1].name, "Peacebloom") eq(kept[2].name, "Old Thing") eq(kept[2].away, true)
-    eq(#ns.SellList("all"), 4)                              -- the bags only: three counted, one kept
-    find("Kept", "Button").scripts.OnClick(find("Kept", "Button"))
-    local rows = {}
-    for _, f in ipairs(frames) do if f.row and f.shown and f.cells and f.cells.keep then rows[#rows + 1] = f end end
-    eq(#rows, 2)
-    eq(rows[2].cells.count.text, "-") eq(rows[2].cells.value.text, "not in bags")
-    rows[2].cells.keep.scripts.OnClick(rows[2].cells.keep)
-    eq(ns.db.ignored[999], nil)
-    eq(MilkMoneyWindow.shown, true)
 end)
 
 test("the panel's shortcuts to the menu's pages", function()
@@ -2304,7 +2616,9 @@ test("the panel's shortcuts to the menu's pages", function()
     for _, f in ipairs(frames) do if f.kind == "Button" and f.page and f.parent == ns.frame then dock[#dock + 1] = f end end
     local keys = {}
     for _, b in ipairs(dock) do keys[#keys + 1] = b.page.key end
-    eq(table.concat(keys, ","), "overview,farm,mobs,spending,sellers,sell,characters")
+    -- every page once, Characters among them, with Items last: at the right, and no second shortcut to its view
+    eq(table.concat(keys, ","), "overview,stats,farm,mobs,loot,spending,sellers,characters,sell")
+    assert(dock[#dock].point[4] > dock[#dock - 1].point[4])
     for _, b in ipairs(dock) do
         eq(b.shown, true)
         b.scripts.OnClick(b)
@@ -2317,7 +2631,7 @@ test("the panel's shortcuts to the menu's pages", function()
         if b.page.key == "sell" then sell = b end
         if b.page.key == "sell" then keep = b end           -- the Items page takes dropped items
     end
-    eq(sell.badgeText.shown, true) eq(sell.badgeText.text, tostring(#ns.SellList("all")))
+    eq(sell.badgeText.shown, true) eq(sell.badgeText.text, tostring(#ns.result.items))
     -- an item dropped on Items is kept, and drops back into the bags
     local cleared = 0
     ClearCursor = function() cleared = cleared + 1 end
@@ -2690,8 +3004,11 @@ test("quest gold and time played count for the zone", function()
     eq(zones["Westfall"].time, 60)
     local list = ns.FarmZones({ sort = "total" }, clock)
     eq(#list, 2)
-    eq(list[1].name, "Elwynn Forest") eq(list[1].total, 1500) eq(list[1].perHour, 3000)
+    eq(list[1].name, "Elwynn Forest") eq(list[1].total, 0) eq(list[1].quests, 1500)   -- quest gold is not loot
+    eq(list[1].perHour, 0)
     eq(list[2].perHour, nil)                                -- a minute says nothing of an hour
+    list = ns.FarmZones({ sort = "total", quests = true }, clock)        -- unless asked for
+    eq(list[1].total, 1500) eq(list[1].perHour, 3000)
     clock = nil
 end)
 
@@ -2751,6 +3068,59 @@ local function texts()
     return table.concat(out, "|")
 end
 
+test("Zones: quest gold only when included, and no hourly rate before 30 minutes", function()
+    world()
+    clock = 100 * 86400
+    local day = os.date("%Y-%m-%d", clock)
+    -- as in game: a city with one quest handed in during seven minutes, and a zone farmed for hours
+    local ns = load(nil, nil, { chars = { ["Player-1-ME"] = { samples = {}, sales = {}, ledger = {}, group = "US PvE Horde",
+        farm = { [day] = { mobs = {}, zones = {
+            Undercity = { coin = 0, items = 0, quests = 6500, time = 420 },
+            ["Thousand Needles"] = { coin = 272, items = 73600, quests = 18500, time = 11340 },
+            Mulgore = { coin = 40, items = 745, quests = 3900, time = 2160 } } } } } } })
+    local function zones(quests)
+        local out = {}
+        for _, z in ipairs(ns.FarmZones({ sort = "perHour", quests = quests }, clock)) do
+            out[#out + 1] = z.name .. ":" .. (z.perHour and math.floor(z.perHour) or "-")
+        end
+        return table.concat(out, ", ")
+    end
+    eq(zones(false), "Thousand Needles:23451, Mulgore:1308, Undercity:-")
+    eq(zones(true), "Thousand Needles:29324, Mulgore:7808, Undercity:-")  -- still too short to project
+    eq(ns.FarmZoneDays({ quests = false }, clock, "Mulgore")[1].total, 785)
+    eq(ns.FarmZoneDays({ quests = true }, clock, "Mulgore")[1].total, 4685)
+    -- the switch on the page, off to begin with
+    eq(ns.db.chart.zoneQuests, false)
+    ns.OpenWindow("farm")
+    local switch
+    for _, f in ipairs(frames) do if f.kind == "Button" and f.text == "Include quests" then switch = f end end
+    local function headings()
+        local out = {}
+        for _, f in ipairs(frames) do
+            if f.kind == "Button" and f.column and f.shown and f.column.label == "Quests" and f.arrow then out[#out + 1] = f end
+        end
+        return #out
+    end
+    local t = texts()
+    assert(t:find("MADE FROM LOOT|", 1, true), t)
+    assert(not t:find("QUESTS|", 1, true) or t:find("AND QUESTS", 1, true) == nil, t)
+    eq(headings(), 0)
+    switch.scripts.OnClick(switch)
+    eq(ns.db.chart.zoneQuests, true) eq(headings(), 1)
+    t = texts()
+    assert(t:find("MADE FROM LOOT AND QUESTS", 1, true), t)
+    assert(t:find("Thousand Needles|3 h 9 m|2s 72c|7g 36s|1g 85s|9g 23s", 1, true), t)
+    -- sorted by the Quests column, then switched off: back to gold an hour
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.column and f.column.key == "quests" and f.arrow then f.scripts.OnClick(f) end
+    end
+    eq(ns.db.chart.farmSort, "quests")
+    switch.scripts.OnClick(switch)
+    eq(ns.db.chart.zoneQuests, false) eq(ns.db.chart.farmSort, "perHour") eq(headings(), 0)
+    switch.scripts.OnEnter(switch) switch.scripts.OnLeave(switch)
+    clock = nil
+end)
+
 test("the Zones page", function()
     farmWorld(KOBOLD, "Kobold Miner")
     local ns = load()
@@ -2759,7 +3129,12 @@ test("the Zones page", function()
     for _ = 1, 10 do clock = clock + 60 ns.TickPlayed() end
     ns.OpenWindow("farm")
     local t = texts()
-    assert(t:find("1|Elwynn Forest|10 m|2s 50c|76c|0c|3s 26c|19s", 1, true), t)   -- 326c in 10 minutes: 19s 56c an hour
+    assert(t:find("1|Elwynn Forest|10 m|2s 50c|76c|3s 26c|under 30 minutes", 1, true), t)  -- too short to say
+    assert(not t:find("#1 of 1 zones", 1, true), t)
+    for _ = 1, 20 do clock = clock + 60 ns.TickPlayed() end
+    ns.RefreshWindow()
+    t = texts()
+    assert(t:find("1|Elwynn Forest|30 m|2s 50c|76c|3s 26c|6s 52c", 1, true), t)          -- 326c in half an hour
     assert(t:find("ELWYNN FOREST|#1 of 1 zones", 1, true), t)
     assert(t:find("Kills|1", 1, true), t)
     assert(t:find("Items looted|2", 1, true), t)
@@ -2779,7 +3154,7 @@ test("the Zones page", function()
     end
     eq(ns.db.chart.farmZone, "Westfall")
     t = texts()
-    assert(t:find("WESTFALL|#1 of 2 zones", 1, true), t)
+    assert(t:find("WESTFALL|", 1, true) and not t:find("WESTFALL|#", 1, true), t)       -- five minutes: no rank
     assert(t:find("No mobs looted here in this time.", 1, true), t)
     ns.db.chart.range = "day"
     clock = clock + 3 * 86400
@@ -2815,7 +3190,7 @@ test("the Mobs page: each with its zone, and no unknown names", function()
     eq(#ns.FarmMobs({ sort = "each" }, clock), 1)
     -- its own sort order, apart from the zones page's
     for _, f in ipairs(frames) do
-        if f.kind == "Button" and f.column and f.column.key == "zone" then f.scripts.OnClick(f) end
+        if f.kind == "Button" and f.column and f.column.key == "zone" and f.scripts.OnClick then f.scripts.OnClick(f) end
     end
     eq(ns.db.chart.mobSort, "zone") eq(ns.db.chart.farmSort, "perHour")
     -- clicking a mob picks no zone
@@ -2924,7 +3299,7 @@ test("the menu: a nav of pages, who is shown, and a page that scrolls", function
             labels[#labels + 1] = f.text
         end
     end
-    eq(table.concat(labels, ","), "Overview,Zones,Mobs,Spending,Best sellers,Items,Characters")
+    eq(table.concat(labels, ","), "Overview,Stats,Zones,Mobs,Loot,Spending,Best sellers,Items,Characters")
     assert(texts():find("Overview|How your gold is doing", 1, true))
     local all
     for _, f in ipairs(frames) do
@@ -3051,86 +3426,1487 @@ test("net worth: hourly for a day or a week, daily for 30 days or all, monthly a
     clock = nil
 end)
 
-test("the Sell button at a vendor", function()
+-- The sorting window -------------------------------------------------------------------------------
+local stamp, used
+-- a game where using a bag item at a vendor sells it
+local function vendorWorld()
     world() haul()
-    local used = {}
-    -- the game: selling takes the stack out of the bags and pays its vendor price
+    stamp, used = 100, {}
+    GetTime = function() return stamp end
     C_Container.UseContainerItem = function(bag, slot)
         local info = bags[bag][slot]
         used[#used + 1] = bag .. ":" .. slot
         purse = purse + items[info.itemID].sell * info.stackCount
         bags[bag][slot] = nil
     end
+end
+local function sortColumn(section)
+    for _, f in ipairs(frames) do
+        if f.section == section and f.info and f.parent == MilkMoneySorter then return f end
+    end
+    error("no column " .. section)
+end
+local function sortRows(section)
+    local out = {}
+    for _, r in ipairs(sortColumn(section).rows) do
+        if r.shown then out[#out + 1] = r end
+    end
+    return out
+end
+local function sortNames(section)
+    local out = {}
+    for _, r in ipairs(sortRows(section)) do out[#out + 1] = r.row.name end
+    return table.concat(out, ",")
+end
+local function sortRow(section, name)
+    for _, r in ipairs(sortRows(section)) do
+        if r.row.name == name then return r end
+    end
+    error("no " .. name .. " in " .. section .. ": " .. sortNames(section))
+end
+local function tap(section, name) local r = sortRow(section, name) r.scripts.OnClick(r, "LeftButton") end
+local function sellLabel() return strip(MilkMoneySorter.sell.text) end
+local function pressSell(wait)
+    stamp = stamp + (wait or 1)
+    MilkMoneySorter.sell.scripts.OnClick(MilkMoneySorter.sell, "LeftButton")
+end
+local function drag(section, name, to)
+    local r = sortRow(section, name)
+    r.scripts.OnDragStart(r)
+    for _, key in ipairs({ "keep", "vendor", "auction" }) do sortColumn(key).mouseOver = key == to end
+    r.scripts.OnDragStop(r)
+    for _, key in ipairs({ "keep", "vendor", "auction" }) do sortColumn(key).mouseOver = false end
+end
+local function drain() for _ = 1, 20 do runTimers() end end
+
+test("no Sell button any more; the sorting window opens at a vendor and nothing is picked", function()
+    vendorWorld()
+    local ns = load({ version = 4, sellButton = true, sellAttached = false, sellPoint = { "TOP", "TOP", 1, 1 } })
+    eq(ns.db.sellButton, nil) eq(ns.db.sellPoint, nil) eq(ns.SellToVendor, nil) eq(ns.VendorSlots, nil)
+    eq(MilkMoneySorter, nil)
+    ns.fire("MERCHANT_SHOW")
+    drain()
+    eq(MilkMoneySellButton, nil)
+    eq(MilkMoneySorter.shown, true)
+    eq(sortNames("keep"), "")
+    eq(sortNames("vendor"), "Silk Bandage,Cracked Bill")
+    eq(sortNames("auction"), "Light Leather,Light Leather,Peacebloom")   -- a row for each stack
+    eq(#ns.SelectedForSale(), 0)
+    eq(sellLabel(), "Select items to sell")
+    for _ = 1, 10 do pressSell() end                        -- nothing chosen: nothing sold, however often
+    drain()
+    eq(#used, 0)
+    -- the vendor section is the one marked
+    assert(sortColumn("vendor").title.text:find("SELL HERE", 1, true))
+    assert(not sortColumn("auction").title.text:find("LIST THESE", 1, true))
+    eq(sortColumn("vendor").glow[1].shown, true) eq(sortColumn("auction").glow[1].shown, false)
+    ns.fire("MERCHANT_CLOSED")
+    eq(MilkMoneySorter.shown, false)                        -- it opened by itself, so it leaves by itself
+    -- at the auction house the other one, with nothing to sell by
+    ns.fire("AUCTION_HOUSE_SHOW")
+    eq(MilkMoneySorter.shown, true)
+    assert(sortColumn("auction").title.text:find("LIST THESE", 1, true))
+    eq(sortColumn("auction").glow[1].shown, true) eq(sortColumn("vendor").glow[1].shown, false)
+    eq(MilkMoneySorter.sell.shown, false)
+    tap("vendor", "Silk Bandage")
+    eq(#ns.SelectedForSale(), 0)
+    pressSell() pressSell() pressSell()
+    eq(#used, 0)
+    ns.fire("AUCTION_HOUSE_CLOSED")
+    eq(MilkMoneySorter.shown, false)
+    -- opened by hand it stays until closed, or until a vendor it was up at closes
+    SlashCmdList.MILKMONEY("sort")
+    eq(MilkMoneySorter.shown, true)
+    SlashCmdList.MILKMONEY("sort")
+    eq(MilkMoneySorter.shown, false)
+    SlashCmdList.MILKMONEY("sort")
+    ns.fire("MERCHANT_SHOW") ns.fire("MERCHANT_CLOSED")
+    eq(MilkMoneySorter.shown, false)
+    -- and a setting stops it opening by itself
+    ns.db.autoSort.vendor = false
+    ns.fire("MERCHANT_SHOW")
+    eq(MilkMoneySorter.shown, false)
+end)
+
+test("selling: only what was selected, and only on the third click", function()
+    vendorWorld()
     local ns = load()
-    eq(MilkMoneySellButton, nil)                            -- made at the first vendor
-    CreateFrame("Frame", "MerchantFrame"):Show()          -- the game's vendor window
     ns.fire("MERCHANT_SHOW")
-    local b = MilkMoneySellButton
-    eq(b.shown, true)
-    eq(b.point[2], MerchantFrame) eq(b.point[1], "BOTTOMRIGHT")   -- on top of it
-    -- a vendor window of another addon: the game's is kept out of sight, so the button stands on its own
-    ns.fire("MERCHANT_CLOSED")
-    UIParent.GetHeight = function() return 768 end
-    MerchantFrame.GetLeft = function() return -4000 end
-    MerchantFrame.GetTop = function() return 700 end
-    ns.fire("MERCHANT_SHOW")
-    runTimers()
-    eq(b.point[2], UIParent)
-    MerchantFrame.GetLeft = function() return 20 end       -- back in sight
-    ns.fire("MERCHANT_CLOSED") ns.fire("MERCHANT_SHOW")
-    eq(b.point[2], MerchantFrame)
-    eq(strip(b.label.text), "Sell 2 stacks  8s 56c")         -- the bandages and the junk; leather and herbs go to auction
-    b.scripts.OnEnter(b)
-    local tip = strip(table.concat(GameTooltip.lines, "|"))
-    assert(tip:find("[Silk Bandage]|h x4 = 8s", 1, true) and tip:find("[Cracked Bill]|h x2 = 56c", 1, true), tip)
-    b.scripts.OnLeave(b)
-    -- a kept item stays
-    ns.Ignore(6450, link(6450))
-    ns.fire("BAG_UPDATE_DELAYED")
-    eq(strip(b.label.text), "Sell 1 stack  56c")
+    tap("vendor", "Cracked Bill")
+    eq(sellLabel(), "Sell 1 stack for 56c")
+    eq(sortRow("vendor", "Cracked Bill").check.shown, true)
+    eq(sortRow("vendor", "Silk Bandage").check.shown, false)
+    pressSell()
+    eq(sellLabel(), "Click 2 more times to sell 1 stack")
+    pressSell(0.1) pressSell(0.1)                           -- a quick double click confirms nothing
+    eq(sellLabel(), "Click 2 more times to sell 1 stack")
+    pressSell()
+    eq(sellLabel(), "Last click: sell 1 stack for 56c")
+    drain()                                                 -- (this also runs the count's own time limit)
+    eq(#used, 0)
+    eq(sellLabel(), "Sell 1 stack for 56c")
+    -- the count starts again after a pause
+    pressSell() pressSell() pressSell(9)
+    eq(#used, 0) eq(sellLabel(), "Click 2 more times to sell 1 stack")
+    -- and when the selection changes
+    pressSell()
+    tap("vendor", "Silk Bandage")
+    eq(sellLabel(), "Sell 2 stacks for 8s 56c")
+    tap("vendor", "Silk Bandage")                           -- a second click takes it back
+    pressSell() pressSell()
+    eq(#used, 0)
+    timers = {}
     printed = {}
-    b.scripts.OnClick(b)
-    eq(table.concat(used, ","), "1:2")
-    eq(strip(b.label.text), "Selling 1 of 1")
-    runTimers() runTimers()
-    eq(strip(printed[#printed] or ""), "Milk Money: Sold 1 stack for 56c.")
-    eq(bags[1][1].itemID, 6450)                            -- the bandages are still there
-    eq(strip(b.label.text), "Nothing to vendor")
-    -- a slot that changed before its turn is left alone
-    ns.db.ignored[6450] = nil
-    put(1, 2, 50, 3)
-    ns.fire("BAG_UPDATE_DELAYED")
-    used = {}
-    b.scripts.OnClick(b)                                    -- the bandages first: worth more
-    put(1, 2, 2318, 1)                                      -- the junk's slot now holds leather
-    runTimers()
-    eq(table.concat(used, ","), "1:1")
-    runTimers() runTimers()
-    -- closing the vendor stops it and hides the button
-    put(1, 1, 6450, 2) put(1, 3, 50, 1)
-    ns.fire("BAG_UPDATE_DELAYED")
-    used = {}
-    b.scripts.OnClick(b)
-    ns.fire("MERCHANT_CLOSED")
-    runTimers()
+    pressSell()
+    drain()
+    eq(table.concat(used, ","), "1:2")                      -- the junk, nothing else
+    eq(strip(printed[1]), "Milk Money: Sold 1 stack for 56c.")
+    eq(bags[1][1].itemID, 6450)
+    eq(#ns.SelectedForSale(), 0)
+    pressSell() pressSell() pressSell()                     -- nothing is left chosen
+    drain()
     eq(#used, 1)
-    eq(b.shown, false)
-    -- moved with shift-drag, and remembered
-    IsShiftKeyDown = function() return true end
-    b.scripts.OnDragStart(b)
-    b:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 50.4, -60.6)
-    b.scripts.OnDragStop(b)
-    eq(table.concat(ns.db.sellPoint, ","), "TOPLEFT,TOPLEFT,50,-61")
-    eq(ns.db.sellAttached, false)                           -- moved: it stays where it was put
-    ns.fire("MERCHANT_SHOW")
-    eq(b.point[2], UIParent) eq(b.point[4], 50)
-    b.scripts.OnClick(b, "RightButton")                    -- shift-right-click: back on the vendor window
-    eq(ns.db.sellAttached, true) eq(b.point[2], MerchantFrame)
+    -- an item that goes to auction can be chosen too, and brings the vendor's price
+    tap("auction", "Light Leather")
+    assert(sellLabel():find("^Sell 1 stack for"), sellLabel())
+    -- leaving the vendor forgets the choice
+    pressSell() pressSell()
     ns.fire("MERCHANT_CLOSED")
-    -- switched off
-    ns.db.sellButton = false
     ns.fire("MERCHANT_SHOW")
+    eq(#ns.SelectedForSale(), 0)
+    pressSell()
+    drain()
+    eq(#used, 1)
+end)
+
+test("selling: Keep is safe, and each stack is looked at again", function()
+    vendorWorld()
+    local ns = load()
+    ns.db.sortBy = "value"                                  -- so that the order of sale is plain
+    ns.fire("MERCHANT_SHOW")
+    ns.Ignore(6450, link(6450))
+    ns.Refresh()
+    eq(sortNames("keep"), "Silk Bandage")
+    tap("keep", "Silk Bandage")
+    eq(#ns.SelectedForSale(), 0)
+    eq(sortRow("keep", "Silk Bandage").check.shown, false)
+    assert(MilkMoneySorter.note.text:find("Items in Keep can't be sold", 1, true), MilkMoneySorter.note.text)
+    -- selected, then kept: dropped from the choice at once
+    tap("vendor", "Cracked Bill")
+    pressSell() pressSell()
+    drag("vendor", "Cracked Bill", "keep")
+    eq(#ns.SelectedForSale(), 0)
+    pressSell()
+    drain()
+    eq(#used, 0)
+    ns.db.ignored = {}
+    ns.Refresh()
+    -- a slot that changes between clicks is dropped, and the count starts again
+    tap("vendor", "Silk Bandage") tap("vendor", "Cracked Bill")
+    pressSell() pressSell()
+    put(1, 2, 2318, 1)                                      -- the junk's slot now holds leather
+    ns.Refresh()
+    eq(#ns.SelectedForSale(), 1)
+    pressSell()
+    eq(#used, 0)
+    -- the same slot changing during the sale is left alone
+    put(1, 2, 50, 3) ns.Refresh()
+    tap("vendor", "Cracked Bill")
+    timers = {}
+    pressSell() pressSell() pressSell()                     -- the bandages go first, being worth more
+    put(1, 2, 2318, 1)
+    printed = {}
+    drain()
+    eq(table.concat(used, ","), "1:1")
+    assert(strip(table.concat(printed, "|")):find("Cracked Bill was not sold: it changed in your bags.", 1, true), table.concat(printed, "|"))
+    -- a stack that changes size between the clicks is no longer the one chosen
+    ns.fire("MERCHANT_CLOSED") ns.fire("MERCHANT_SHOW")
+    put(1, 2, 50, 3) ns.Refresh()
+    tap("vendor", "Cracked Bill")
+    pressSell() pressSell()
+    put(1, 2, 50, 9)
+    ns.Refresh()
+    eq(#ns.SelectedForSale(), 0)
+    used = {}
+    pressSell()
+    drain()
+    eq(#used, 0)
+    -- a stack that grew is not the stack that was chosen
+    put(1, 1, 6450, 2) put(1, 2, 50, 3) ns.Refresh()
+    used = {}
+    tap("vendor", "Silk Bandage") tap("vendor", "Cracked Bill")
+    timers = {}
+    pressSell() pressSell() pressSell()
+    put(1, 2, 50, 20)
+    drain()
+    eq(table.concat(used, ","), "1:1")
+    -- closing the vendor stops the rest
+    put(1, 1, 6450, 2) put(1, 2, 50, 3) ns.Refresh()
+    used = {}
+    tap("vendor", "Silk Bandage") tap("vendor", "Cracked Bill")
+    timers = {}
+    pressSell() pressSell() pressSell()
+    ns.fire("MERCHANT_CLOSED")
+    drain()
+    eq(#used, 1)
+    -- nothing while repairing or in a fight
+    put(1, 1, 6450, 2) put(1, 2, 50, 3)
+    ns.fire("MERCHANT_SHOW") ns.Refresh()
+    used = {}
+    InRepairMode = function() return true end
+    tap("vendor", "Cracked Bill")
+    timers = {}
+    pressSell() pressSell() pressSell()
+    drain()
+    eq(#used, 0)
+    InRepairMode = nil
+    InCombatLockdown = function() return true end
+    tap("vendor", "Cracked Bill")
+    pressSell() pressSell() pressSell()
+    drain()
+    eq(#used, 0)
+    -- many or rare items are pointed out
+    InCombatLockdown = function() return false end
+    ns.fire("MERCHANT_CLOSED")
+    define(70, "Blue Thing", 4, 0, 500, 3)
+    put(2, 1, 70, 1)
+    ns.fire("MERCHANT_SHOW") ns.Refresh()
+    tap("vendor", "Blue Thing")
+    assert(MilkMoneySorter.note.text:find("1 rare or better", 1, true), MilkMoneySorter.note.text)
+    for slot = 1, 8 do put(2, slot, 50, slot) put(3, slot, 50, slot) end
+    ns.Refresh()
+    for _, r in ipairs(sortRows("vendor")) do r.scripts.OnClick(r, "LeftButton") end
+    -- a sale stops at 12 stacks, as many as the vendor buys back
+    eq(#ns.SelectedForSale(), 12)
+    assert(MilkMoneySorter.note.text:find("12 stacks is the most in one sale", 1, true), MilkMoneySorter.note.text)
+    assert(sellLabel():find("^Sell 12 stacks"), sellLabel())
+    local chosen, other
+    for _, r in ipairs(sortRows("vendor")) do
+        if r.check.shown then chosen = chosen or r else other = other or r end
+    end
+    other.scripts.OnClick(other, "LeftButton")              -- a thirteenth is not taken
+    eq(#ns.SelectedForSale(), 12) eq(other.check.shown, false)
+    chosen.scripts.OnClick(chosen, "LeftButton")            -- letting one go makes room
+    eq(#ns.SelectedForSale(), 11)
+    other.scripts.OnClick(other, "LeftButton")
+    eq(#ns.SelectedForSale(), 12)
+    used, timers = {}, {}
+    pressSell() pressSell() pressSell()
+    for _ = 1, 40 do runTimers() end
+    eq(#used, 12)
+end)
+
+test("sorting by hand: dragged, remembered, counted, and undone", function()
+    vendorWorld()
+    local ns = load()
+    ns.fire("MERCHANT_SHOW")
+    local vendor, auction = ns.result.vendor, ns.result.auction
+    drag("auction", "Light Leather", "vendor")
+    eq(ns.db.sorted[2318], "vendor")
+    assert(sortNames("vendor"):find("Light Leather", 1, true))
+    assert(ns.result.vendor > vendor and ns.result.auction < auction)     -- the panel follows
+    eq(MilkMoney.Where(link(2318), 2318, 30), "vendor")                   -- and so do other addons
+    drag("vendor", "Cracked Bill", "auction")
+    eq(ns.db.sorted[50], "auction")
+    assert(sortNames("auction"):find("Cracked Bill", 1, true))
+    drag("vendor", "Light Leather", "keep")
+    eq(ns.db.sorted[2318], nil) eq(ns.db.ignored[2318], "Light Leather")
+    eq(sortNames("keep"), "Light Leather,Light Leather")      -- all of its stacks move
+    drag("keep", "Light Leather", "auction")
+    eq(ns.db.ignored[2318], nil) eq(ns.db.sorted[2318], "auction")
+    -- (what a right-click does is its own test: it never sorts)
+    local r = sortRow("auction", "Cracked Bill")
+    r.scripts.OnEnter(r)
+    assert(not table.concat(GameTooltip.lines, "|"):find("Right-click", 1, true))
+    r.scripts.OnLeave(r)
+    drag("auction", "Cracked Bill", "vendor")
+    assert(sortNames("vendor"):find("Cracked Bill", 1, true))
+    -- dropped nowhere, or back where it came from: nothing happens
+    drag("vendor", "Cracked Bill", nil)
+    drag("vendor", "Cracked Bill", "vendor")
+    eq(ns.db.sorted[50], "vendor")
+    -- a bound item can't go to auction, and says so
+    put(1, 3, 2447, 1, { isBound = true }) ns.Refresh()
+    drag("vendor", "Peacebloom", "auction")
+    eq(ns.db.sorted[2447], nil)
+    assert(MilkMoneySorter.note.text:find("can't be auctioned", 1, true), MilkMoneySorter.note.text)
+    -- an item picked up from the bags can be dropped on a section
+    GetCursorInfo = function() return "item", 6450, link(6450) end
+    sortColumn("keep").scripts.OnReceiveDrag(sortColumn("keep"))
+    eq(ns.db.ignored[6450], "Silk Bandage")
+    GetCursorInfo = function() end
+    -- the choice is saved
+    ns.db.sorted[50] = "auction"
+    local again = load(ns.db)
+    eq(again.db.sorted[50], "auction") eq(again.db.sorted[2318], "auction")
+end)
+
+test("the sorting window: Keep newest first, and no Hearthstone", function()
+    vendorWorld()
+    define(6948, "Hearthstone", 15, 0, 0, 1)
+    put(2, 1, 6948, 1)
+    local ns = load()
+    ns.fire("MERCHANT_SHOW")
+    ns.Ignore(6948, link(6948))                             -- kept, and held by nothing else: still not shown
+    ns.Refresh()
+    eq(sortNames("keep"), "")
+    ns.Ignore(50, link(50))                                 -- the junk first: worth least
+    ns.Ignore(6450, link(6450))
+    ns.Ignore(2447, link(2447))
+    ns.Refresh()
+    eq(sortNames("keep"), "Peacebloom,Silk Bandage,Cracked Bill")
+    drag("keep", "Cracked Bill", "vendor")
+    drag("vendor", "Cracked Bill", "keep")                  -- kept again: back on top
+    eq(sortNames("keep"), "Cracked Bill,Peacebloom,Silk Bandage")
+    eq(load(ns.db).db.keptAt[50], ns.db.keptAt[50])         -- the order is saved
+end)
+
+test("mana items are sold by characters without mana, whatever others keep", function()
+    local function character(class)
+        vendorWorld()
+        define(3827, "Mana Potion", 0, 1, 120, 1)
+        define(1179, "Ice Cold Milk", 0, 5, 6, 1)
+        put(2, 1, 3827, 5) put(2, 2, 1179, 10)
+        UnitClass = function() return "Class", class end
+        -- another character of the account keeps both, and the bandages
+        local ns = load({ version = 4, ignored = { [3827] = "Mana Potion", [1179] = "Ice Cold Milk", [6450] = "Silk Bandage" } })
+        ns.fire("MERCHANT_SHOW")
+        return ns
+    end
+    local mage = character("MAGE")
+    for _, name in ipairs({ "Mana Potion", "Ice Cold Milk", "Silk Bandage" }) do
+        assert(sortNames("keep"):find(name, 1, true), sortNames("keep"))
+    end
+    for _, class in ipairs({ "ROGUE", "WARRIOR" }) do
+        local ns = character(class)
+        eq(sortNames("keep"), "Silk Bandage")               -- everything else stays kept
+        assert(sortNames("vendor"):find("Mana Potion", 1, true), sortNames("vendor"))
+        assert(sortNames("vendor"):find("Ice Cold Milk", 1, true), sortNames("vendor"))
+        eq(#ns.SelectedForSale(), 0)                        -- sorted to sell, but nothing chosen or sold
+        eq(#used, 0)
+        eq(MilkMoney.Where(link(3827), 3827, 5), "vendor")
+        -- keeping one here is this character's own choice, and letting go leaves the others' keep alone
+        drag("vendor", "Mana Potion", "keep")
+        assert(ns.char.keptAnyway[3827] and sortNames("keep"):find("Mana Potion", 1, true), sortNames("keep"))
+        eq(#ns.KeptList(), 2 + 0)
+        tap("keep", "Mana Potion")
+        eq(#ns.SelectedForSale(), 0)
+        drag("keep", "Mana Potion", "vendor")
+        eq(ns.char.keptAnyway[3827], nil)
+        eq(ns.db.ignored[3827], "Mana Potion")
+        eq(ns.db.ignored[1179], "Ice Cold Milk")
+    end
+end)
+
+test("the sorting window opens where each switch says, all on to begin with", function()
+    vendorWorld()
+    local ns = load({ version = 4, sortWindow = true })
+    for _, place in ipairs({ "vendor", "auction", "trade", "mail", "bags" }) do eq(ns.db.autoSort[place], true, place) end
+    eq(ns.db.sortWindow, nil)
+    local visit = { vendor = "MERCHANT", auction = "AUCTION_HOUSE", trade = "TRADE", mail = "MAIL" }
+    local function shownNow() return MilkMoneySorter ~= nil and MilkMoneySorter.shown == true end
+    for place, event in pairs(visit) do
+        ns.fire(event .. "_SHOW")
+        eq(shownNow(), true, place)
+        ns.fire(event .. "_CLOSED")
+        eq(shownNow(), false, place)
+        ns.db.autoSort[place] = false                       -- its own switch, and only its own
+        ns.fire(event .. "_SHOW")
+        eq(shownNow(), false, place .. " off")
+        ns.fire(event .. "_CLOSED")
+        for other, otherEvent in pairs(visit) do
+            if other ~= place then
+                ns.fire(otherEvent .. "_SHOW") eq(shownNow(), true, other .. " with " .. place .. " off")
+                ns.fire(otherEvent .. "_CLOSED")
+            end
+        end
+        ns.db.autoSort[place] = true
+    end
+    -- only a vendor offers selling
+    for _, event in ipairs({ "MAIL", "TRADE", "AUCTION_HOUSE" }) do
+        ns.fire(event .. "_SHOW")
+        eq(MilkMoneySorter.sell.shown, false, event)
+        tap("vendor", "Cracked Bill")
+        pressSell() pressSell() pressSell() drain()
+        eq(#used, 0, event) eq(#ns.SelectedForSale(), 0)
+        ns.fire(event .. "_CLOSED")
+    end
+    -- and should another place be open along with a vendor, nothing is used: it could be mailed or traded
+    for _, event in ipairs({ "MAIL", "TRADE", "AUCTION_HOUSE" }) do
+        ns.fire("MERCHANT_SHOW")
+        ns.fire(event .. "_SHOW")
+        timers = {}
+        tap("vendor", "Cracked Bill")
+        pressSell() pressSell() pressSell() drain()
+        eq(#used, 0, "vendor and " .. event)
+        ns.fire(event .. "_CLOSED") ns.fire("MERCHANT_CLOSED")
+    end
+end)
+
+test("the sorting window with the bags", function()
+    vendorWorld()
+    local bagOpen, combat = false, false
+    IsAnyBagOpen = function() return bagOpen end
+    InCombatLockdown = function() return combat end
+    tickers = {}
+    local ns = load()
+    local function look(open)
+        bagOpen = open
+        for _, tick in ipairs(tickers) do tick() end
+        return MilkMoneySorter ~= nil and MilkMoneySorter.shown == true
+    end
+    eq(look(false), false)
+    eq(look(true), true)
+    eq(look(false), false)                                  -- and goes with them
+    ns.db.autoSort.bags = false
+    eq(look(true), false)
+    look(false)
+    ns.db.autoSort.bags = true
+    combat = true                                           -- not in the middle of a fight
+    eq(look(true), false)
+    combat = false
+    eq(look(true), false)                                   -- (they were already open)
+    look(false)
+    -- closed by hand while the bags stay open: it stays closed
+    eq(look(true), true)
+    MilkMoneySorter:Hide()
+    eq(look(true), false)
+    look(false)
+    -- opened by hand: closing the bags leaves it
+    SlashCmdList.MILKMONEY("sort")
+    look(true)
+    eq(look(false), true)
+    SlashCmdList.MILKMONEY("sort")
+    -- at a vendor that is switched off, the bags the game opens there don't bring it up
+    ns.db.autoSort.vendor = false
+    ns.fire("MERCHANT_SHOW")
+    eq(look(true), false)
+    ns.fire("MERCHANT_CLOSED")
+    eq(look(false), false)
+    -- up for the bags, then that vendor: it steps aside
+    eq(look(true), true)
+    ns.fire("MERCHANT_SHOW")
+    eq(MilkMoneySorter.shown, false)
+    ns.fire("MERCHANT_CLOSED")
+    look(false)
+    -- a vendor that is on keeps it up when the bags are closed there
+    ns.db.autoSort.vendor = true
+    ns.fire("MERCHANT_SHOW")
+    look(true)
+    eq(look(false), true)
+    ns.fire("MERCHANT_CLOSED")
+    eq(MilkMoneySorter.shown, false)
+    -- without IsAnyBagOpen the bag windows are looked at
+    IsAnyBagOpen = nil
+    CreateFrame("Frame", "ContainerFrame1"):Show()
+    ns.CheckBags()
+    eq(MilkMoneySorter.shown, true)
+    ContainerFrame1:Hide()
+    ns.CheckBags()
+    eq(MilkMoneySorter.shown, false)
+end)
+
+test("the sorting window's search looks through all three sections, and hides nothing it would sell", function()
+    vendorWorld()
+    local ns = load()
+    ns.fire("MERCHANT_SHOW")
+    ns.Ignore(2447, link(2447))
+    ns.Refresh()
+    local function typed(value)
+        local box = MilkMoneySorter.search
+        box:SetText(value) box.scripts.OnTextChanged(box)
+    end
+    tap("vendor", "Cracked Bill") tap("vendor", "Silk Bandage")
+    pressSell() pressSell()
+    typed("BI")                                             -- the junk matches, the bandages don't
+    eq(sortNames("vendor"), "Cracked Bill")
+    eq(sortNames("keep"), "") eq(sortNames("auction"), "")
+    eq(#ns.SelectedForSale(), 1)                            -- what is hidden is no longer chosen
+    eq(sellLabel(), "Sell 1 stack for 56c")                 -- and the clicks start over
+    eq(sortColumn("vendor").more.text, "1 of 2")
+    eq(sortColumn("keep").empty.text, "No match")
+    typed("e")
+    assert(sortNames("keep") == "Peacebloom", sortNames("keep"))
+    assert(sortNames("auction"):find("Light Leather", 1, true))
+    typed("%")                                              -- plain text, not a pattern
+    eq(sortNames("vendor") .. sortNames("keep") .. sortNames("auction"), "")
+    eq(#ns.SelectedForSale(), 0)
+    pressSell() pressSell() pressSell() drain()
+    eq(#used, 0)
+    typed("")
+    eq(sortNames("vendor"), "Silk Bandage,Cracked Bill")
+    eq(#ns.SelectedForSale(), 0)                            -- nothing comes back chosen
+    -- Escape clears it, and so does a new visit
+    typed("bill")
+    MilkMoneySorter.search.scripts.OnEscapePressed(MilkMoneySorter.search)
+    eq(sortNames("vendor"), "Silk Bandage,Cracked Bill")
+    typed("bill")
+    ns.fire("MERCHANT_CLOSED") ns.fire("MERCHANT_SHOW")
+    eq(sortNames("vendor"), "Silk Bandage,Cracked Bill")
+    eq(MilkMoneySorter.search.text, "")
+    -- search and order share a row under the title: search at the far left, the order at the far right
+    local box, by = MilkMoneySorter.search, MilkMoneySorter.sortBy
+    eq(box.point[1], "TOPLEFT") eq(box.point[2], 12)
+    eq(by.point[1], "TOPRIGHT") eq(by.point[2], -12)
+    eq(box.point[3], by.point[3])
+    assert(box.point[3] < -24, box.point[3])
+    -- Clear search is there only while a search is on, and takes it off
+    local clear
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.text == "Clear search" and f.parent == MilkMoneySorter then clear = f end
+    end
+    eq(clear.shown, false)
+    typed("bill")
+    eq(clear.shown, true) eq(sortNames("vendor"), "Cracked Bill")
+    clear.scripts.OnClick(clear)
+    eq(clear.shown, false) eq(MilkMoneySorter.search.text, "")
+    eq(sortNames("vendor"), "Silk Bandage,Cracked Bill")
+    typed("bill")
+    ns.fire("MERCHANT_CLOSED") ns.fire("MERCHANT_SHOW")     -- a new visit: no search, so no button
+    eq(clear.shown, false)
+    -- the Settings button at the top right opens the window's own page; no line of text under the title
+    eq(MilkMoneySorter.status, nil)
+    MilkMoneySorter.settings.scripts.OnClick(MilkMoneySorter.settings)
+    eq(Settings.opened[#Settings.opened], 8)
+    ns.OpenOptions()
+    eq(Settings.opened[#Settings.opened], 7)
+end)
+
+test("the sorting window's old place over the bags is moved, a chosen one kept", function()
+    world()
+    eq(table.concat(load({ version = 4, sortPoint = { "RIGHT", "RIGHT", -60, 0 } }).db.sortPoint, ","), "CENTER,CENTER,40,40")
+    world()
+    eq(table.concat(load({ version = 4, sortPoint = { "TOP", "TOP", 5, -5 } }).db.sortPoint, ","), "TOP,TOP,5,-5")
+end)
+
+local function pageColumn(section)
+    for _, f in ipairs(frames) do
+        if f.info and f.view and not f.view.sell and f.section == section then return f end
+    end
+    error("no column on the page: " .. section)
+end
+local function pageNames(section)
+    local out = {}
+    for _, r in ipairs(pageColumn(section).rows) do
+        if r.shown then out[#out + 1] = r.row.name end
+    end
+    return table.concat(out, ",")
+end
+local function pageRow(section, name)
+    for _, r in ipairs(pageColumn(section).rows) do
+        if r.shown and r.row.name == name then return r end
+    end
+    error("no " .. name .. " in " .. section .. " on the page: " .. pageNames(section))
+end
+local function pageDrag(section, name, to)
+    local r = pageRow(section, name)
+    r.scripts.OnDragStart(r)
+    for _, key in ipairs({ "keep", "vendor", "auction" }) do pageColumn(key).mouseOver = key == to end
+    r.scripts.OnDragStop(r)
+    for _, key in ipairs({ "keep", "vendor", "auction" }) do pageColumn(key).mouseOver = false end
+end
+
+test("the Items page is the sorting window's view, with nothing to sell by", function()
+    vendorWorld()
+    local ns = load()
+    ns.fire("MERCHANT_SHOW")                                -- even at a vendor
+    MilkMoneySorter:Hide()
+    ns.OpenWindow("sell")
+    eq(pageNames("vendor"), "Silk Bandage,Cracked Bill")
+    eq(pageNames("auction"), "Light Leather,Light Leather,Peacebloom")
+    for _, key in ipairs({ "keep", "vendor", "auction" }) do
+        eq(pageColumn(key).glow[1].shown, false)
+        assert(not pageColumn(key).title.text:find("HERE", 1, true))
+        eq(pageColumn(key).view.sellButton, nil)
+    end
+    -- clicking selects nothing, and nothing can be sold from here
+    local r = pageRow("vendor", "Cracked Bill")
+    for _ = 1, 5 do r.scripts.OnClick(r, "LeftButton") end
+    eq(#ns.SelectedForSale(), 0) eq(r.check.shown, false) eq(#used, 0)
+    r.scripts.OnEnter(r) r.scripts.OnLeave(r)
+    assert(not table.concat(GameTooltip.lines, "|"):find("select it for selling", 1, true))
+    -- sorting by drag, as in the window
+    pageDrag("auction", "Peacebloom", "keep")
+    eq(ns.db.ignored[2447], "Peacebloom") eq(pageNames("keep"), "Peacebloom")
+    pageDrag("keep", "Peacebloom", "vendor")
+    eq(ns.db.ignored[2447], nil) eq(ns.db.sorted[2447], "vendor")
+    -- an item picked up from the bags is dropped on a section
+    GetCursorInfo = function() return "item", 2318, link(2318) end
+    pageColumn("keep").scripts.OnReceiveDrag(pageColumn("keep"))
+    eq(ns.db.ignored[2318], "Light Leather")
+    GetCursorInfo = function() end
+    -- a refusal is said on the page
+    put(1, 1, 6450, 4, { isBound = true }) ns.Refresh() ns.RefreshWindow()
+    pageDrag("vendor", "Silk Bandage", "auction")
+    assert(pageColumn("keep").view.note.text:find("can't be auctioned", 1, true), pageColumn("keep").view.note.text)
+    -- its search
+    local box, view = pageColumn("keep").view.search, pageColumn("keep").view
+    eq(box.point[1], "TOPLEFT") eq(view.sortButton.point[1], "TOPRIGHT")     -- the same row on the page
+    eq(view.clearButton.shown, false)
+    box:SetText("leather") box.scripts.OnTextChanged(box)
+    eq(pageNames("keep"), "Light Leather,Light Leather") eq(pageNames("vendor"), "")
+    eq(view.clearButton.shown, true)
+    view.clearButton.scripts.OnClick(view.clearButton)
+    eq(view.clearButton.shown, false) eq(box.text, "")
+    assert(pageNames("vendor") ~= "")
+    -- the mouse wheel and the page's height
+    pageColumn("vendor").scripts.OnMouseWheel(pageColumn("vendor"), -1)
+    assert(pageColumn("keep").view.height <= 538, pageColumn("keep").view.height)
+end)
+
+test("kept items that aren't in the bags are on the Items page, and can be let go", function()
+    vendorWorld()
+    local ns = load()
+    ns.Ignore(6450, link(6450))
+    ns.db.ignored[999], ns.db.ignored[998] = "Old Thing", "Older Thing"
+    ns.OpenWindow("sell")
+    assert(pageNames("keep"):find("Old Thing", 1, true), pageNames("keep"))
+    local r = pageRow("keep", "Old Thing")
+    eq(r.value.text, "not in bags") eq(r.name.text, "Old Thing")
+    r.scripts.OnEnter(r) r.scripts.OnLeave(r)
+    r.scripts.OnClick(r, "RightButton")                     -- nothing
+    eq(ns.db.ignored[999], "Old Thing")
+    pageDrag("keep", "Old Thing", "auction")                -- dragging it out of Keep lets it go
+    eq(ns.db.ignored[999], nil)
+    pageDrag("keep", "Older Thing", "vendor")               -- nothing is known of it: it is only let go
+    eq(ns.db.ignored[998], nil) eq(ns.db.sorted[998], nil)
+    -- the window shows only what is in the bags
+    ns.db.ignored[999] = "Old Thing"
+    ns.OpenSorter()
+    assert(not sortNames("keep"):find("Old Thing", 1, true), sortNames("keep"))
+end)
+
+test("sort by: last added to begin with, then A to Z, then value, for window and page", function()
+    vendorWorld()
+    define(8801, "Apple", 0, 5, 1, 1)
+    local ns = load()
+    ns.fire("MERCHANT_SHOW")
+    local b = MilkMoneySorter.sortBy
+    eq(ns.db.sortBy, "recent") eq(b.text, "Sort: Last added")
+    eq(sortNames("vendor"), "Silk Bandage,Cracked Bill")      -- nothing known to be newer: by value
+    put(2, 1, 8801, 1)                                        -- looted: on top, though worth least
+    ns.Refresh()
+    eq(sortNames("vendor"), "Apple,Silk Bandage,Cracked Bill")
+    put(1, 2, 50, 5)                                        -- more of the junk: now it is the newest
+    ns.Refresh()
+    eq(sortNames("vendor"), "Cracked Bill,Apple,Silk Bandage")
+    -- moving and splitting stacks adds nothing
+    bags[2][2] = bags[1][1] bags[1][1] = nil
+    ns.Refresh()
+    eq(sortNames("vendor"), "Cracked Bill,Apple,Silk Bandage")
+    -- moved by hand counts as added
+    drag("vendor", "Silk Bandage", "keep")
+    drag("keep", "Silk Bandage", "vendor")
+    eq(sortNames("vendor"), "Silk Bandage,Cracked Bill,Apple")
+    -- bags that read as empty for a moment forget nothing
+    local saved = bags
+    bags = {}
+    ns.Refresh()
+    bags = saved
+    ns.Refresh()
+    eq(sortNames("vendor"), "Silk Bandage,Cracked Bill,Apple")
+    -- the order is kept through a reload
+    local again = load(ns.db, MilkMoneyCharDB, ns.history)
+    eq(again.char.bagAdded[8801].at, ns.char.bagAdded[8801].at)
+    b.scripts.OnClick(b)
+    eq(ns.db.sortBy, "name") eq(b.text, "Sort: A to Z")
+    eq(sortNames("vendor"), "Apple,Cracked Bill,Silk Bandage")
+    b.scripts.OnClick(b)
+    eq(ns.db.sortBy, "value") eq(b.text, "Sort: Value")
+    eq(sortNames("vendor"), "Silk Bandage,Cracked Bill,Apple")
+    b.scripts.OnEnter(b) b.scripts.OnLeave(b)
+    -- the page has the same button and the same choice
+    ns.OpenWindow("sell")
+    local pb = pageColumn("keep").view.sortButton
+    eq(pb.text, "Sort: Value")
+    pb.scripts.OnClick(pb)
+    eq(ns.db.sortBy, "recent") eq(pb.text, "Sort: Last added")
+    eq(b.text, "Sort: Last added")                          -- the window, still up, follows
+    ns.db.sortBy = "nonsense"
+    ns.Refresh()
+    eq(b.text, "Sort: Last added")
+end)
+
+test("closing a vendor, auction house, mailbox or trade closes the window, bags open or not", function()
+    vendorWorld()
+    local bagOpen = false
+    IsAnyBagOpen = function() return bagOpen end
+    tickers = {}
+    local ns = load()
+    local function look() for _, tick in ipairs(tickers) do tick() end end
+    for _, event in ipairs({ "MERCHANT", "AUCTION_HOUSE", "MAIL", "TRADE" }) do
+        ns.fire(event .. "_SHOW")
+        bagOpen = true                                      -- the game opens the bags there
+        look()
+        eq(MilkMoneySorter.shown, true, event)
+        ns.fire(event .. "_CLOSED")                         -- and they are still open
+        eq(MilkMoneySorter.shown, false, event)
+        look() look()
+        eq(MilkMoneySorter.shown, false, event .. " came back")
+        bagOpen = false
+        look()
+    end
+    -- bags first, then a vendor: closing it still closes the window
+    bagOpen = true look()
+    eq(MilkMoneySorter.shown, true)
+    ns.fire("MERCHANT_SHOW") ns.fire("MERCHANT_CLOSED")
+    eq(MilkMoneySorter.shown, false)
+    -- with two places open, it stays for the one still there
+    ns.fire("MERCHANT_SHOW") ns.fire("MAIL_SHOW") ns.fire("MAIL_CLOSED")
+    eq(MilkMoneySorter.shown, true)
+    ns.fire("MERCHANT_CLOSED")
+    eq(MilkMoneySorter.shown, false)
+    -- opened again afterwards by opening the bags afresh
+    bagOpen = false look()
+    bagOpen = true look()
+    eq(MilkMoneySorter.shown, true)
+end)
+
+test("a mailbox or auction house whose closing is never announced doesn't block selling or hold the window", function()
+    for _, place in ipairs({ "MAIL", "AUCTION_HOUSE" }) do
+        vendorWorld()
+        define(159, "Refreshing Spring Water", 0, 5, 1, 1)
+        put(2, 1, 159, 20)
+        UnitClass = function() return "Rogue", "ROGUE" end
+        local ns = load()
+        ns.fire(place .. "_SHOW")                           -- and no CLOSED ever comes
+        ns.fire("MERCHANT_SHOW")
+        tap("vendor", "Refreshing Spring Water")
+        printed = {}
+        pressSell() pressSell() pressSell()
+        drain()
+        eq(table.concat(used, ","), "2:1", place .. ": " .. strip(table.concat(printed, "|")))
+        ns.fire("MERCHANT_CLOSED")
+        eq(MilkMoneySorter.shown, false, place)
+    end
+end)
+
+test("the game's own word that a window closed counts too", function()
+    vendorWorld()
+    Enum.PlayerInteractionType = { Merchant = 5, TradePartner = 1, MailInfo = 17, Auctioneer = 21 }
+    local ns = load()
+    for event, kind in pairs({ MAIL = 17, AUCTION_HOUSE = 21, TRADE = 1, MERCHANT = 5 }) do
+        ns.fire(event .. "_SHOW")
+        eq(MilkMoneySorter.shown, true, event)
+        ns.fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 999)   -- some other window
+        eq(MilkMoneySorter.shown, true, event)
+        ns.fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", kind)
+        eq(MilkMoneySorter.shown, false, event)
+    end
+end)
+
+test("a stack that isn't sold says why, and a click that is too quick says so", function()
+    vendorWorld()
+    local ns = load()
+    ns.db.sortBy = "value"
+    ns.fire("MERCHANT_SHOW")
+    tap("vendor", "Cracked Bill")
+    pressSell()
+    pressSell(0.1)
+    assert(MilkMoneySorter.note.text:find("Too quick", 1, true), MilkMoneySorter.note.text)
+    eq(sellLabel(), "Click 2 more times to sell 1 stack")
+    pressSell()
+    assert(not MilkMoneySorter.note.text:find("Too quick", 1, true), MilkMoneySorter.note.text)
+    local function said(setup)
+        ns.fire("MERCHANT_CLOSED") ns.fire("MERCHANT_SHOW")
+        tap("vendor", "Cracked Bill")
+        timers, printed = {}, {}
+        pressSell() pressSell()
+        setup()
+        pressSell()
+        drain()
+        return strip(table.concat(printed, "|"))
+    end
+    local out = said(function() InRepairMode = function() return true end end)
+    assert(out:find("Cracked Bill was not sold: the repair cursor is on.", 1, true), out)
+    InRepairMode = nil
+    out = said(function() bags[1][2].isLocked = true end)
+    assert(out:find("Cracked Bill was not sold: the game has it locked.", 1, true), out)
+    bags[1][2].isLocked = nil
+    eq(#used, 0)
+end)
+
+test("selling from the bags themselves updates the window at once", function()
+    vendorWorld()
+    local ns = load()
+    ns.fire("MERCHANT_SHOW")
+    tap("vendor", "Cracked Bill") tap("vendor", "Silk Bandage")
+    pressSell()
+    C_Container.UseContainerItem(1, 2)                      -- the player sells the junk from the bags
+    timers = {}
+    ns.fire("BAG_UPDATE_DELAYED")
+    runTimers()
+    eq(sortNames("vendor"), "Silk Bandage")
+    eq(#ns.SelectedForSale(), 1)                            -- what is gone is no longer chosen
+    eq(sellLabel():match("^Sell 1 stack"), "Sell 1 stack")  -- and the clicks start over
+    -- and the menu's Items page likewise
+    ns.OpenWindow("sell")
+    C_Container.UseContainerItem(1, 1)
+    ns.fire("BAG_UPDATE_DELAYED") runTimers()
+    eq(pageNames("vendor"), "") eq(sortNames("vendor"), "")
+end)
+
+-- a game that also has a bank, letters and trades; the hand (cursor) holds what was picked up
+local hand, letterSlots, tradeSlots, picked
+local function movingWorld()
+    vendorWorld()
+    hand, letterSlots, tradeSlots, picked = nil, {}, {}, {}
+    GetCursorInfo = function() if hand then return "item", hand.id end end
+    ClearCursor = function() hand = nil end
+    C_Container.PickupContainerItem = function(bag, slot)
+        picked[#picked + 1] = bag .. ":" .. slot
+        hand = { id = bags[bag][slot].itemID, bag = bag, slot = slot }
+    end
+    GetSendMailItem = function(i) return letterSlots[i] and "n", letterSlots[i] end
+    ClickSendMailItemButton = function(i) if hand and hand.id ~= 2447 then letterSlots[i] = hand.id hand = nil end end
+    GetTradePlayerItemInfo = function(i) return tradeSlots[i] and "n" or "" end
+    ClickTradeButton = function(i) if hand then tradeSlots[i] = hand.id hand = nil end end
+end
+local function right(section, name, wait)
+    stamp = stamp + (wait or 1)
+    local r = sortRow(section, name)
+    r.scripts.OnClick(r, "RightButton")
+end
+
+test("right-click at a vendor sells that one stack, never a kept one", function()
+    movingWorld()
+    local ns = load()
+    ns.fire("MERCHANT_SHOW")
+    ns.Ignore(2447, link(2447))
+    ns.Refresh()
+    right("keep", "Peacebloom")
+    eq(#used, 0)
+    assert(MilkMoneySorter.note.text:find("Peacebloom was not sold: it is kept.", 1, true), MilkMoneySorter.note.text)
+    right("vendor", "Cracked Bill")
+    eq(table.concat(used, ","), "1:2")
+    eq(#picked, 0)
+    -- the list closes up: a second quick click must not sell what moved into place
+    right("vendor", "Silk Bandage", 0.1)
+    eq(#used, 1)
+    right("vendor", "Silk Bandage")
+    eq(table.concat(used, ","), "1:2,1:1")
+    -- a stack that changed, a locked one, the repair cursor, a fight, a full hand: nothing
+    put(1, 1, 6450, 4) put(1, 2, 50, 3) ns.Refresh()
+    used = {}
+    bags[1][2].stackCount = 9
+    right("vendor", "Cracked Bill")
+    bags[1][2].isLocked = true ns.Refresh()
+    right("vendor", "Cracked Bill")
+    bags[1][2].isLocked = nil
+    InRepairMode = function() return true end right("vendor", "Cracked Bill") InRepairMode = nil
+    InCombatLockdown = function() return true end right("vendor", "Cracked Bill")
+    InCombatLockdown = function() return false end
+    hand = { id = 1 } right("vendor", "Cracked Bill") hand = nil
+    eq(#used, 0)
+end)
+
+test("right-click does nothing without a place for the item, on the Items page, or at the auction house", function()
+    movingWorld()
+    local ns = load()
+    ns.OpenSorter()
+    right("vendor", "Cracked Bill")                         -- using it here would use the item
+    ns.fire("AUCTION_HOUSE_SHOW")
+    right("auction", "Peacebloom")
+    ns.fire("AUCTION_HOUSE_CLOSED")
+    ns.fire("MERCHANT_SHOW")
+    ns.fire("TRADE_SHOW")                                   -- two places: no telling which is meant
+    right("vendor", "Cracked Bill")
+    eq(#used, 0) eq(#picked, 0)
+    ns.fire("TRADE_CLOSED") ns.fire("MERCHANT_CLOSED")
+    ns.fire("MERCHANT_SHOW")
+    ns.OpenWindow("sell")
+    local r = pageRow("vendor", "Cracked Bill")
+    stamp = stamp + 5
+    r.scripts.OnClick(r, "RightButton")
+    eq(#used, 0) eq(#picked, 0)
+end)
+
+test("right-click puts a stack in the bank, only while the bank is open", function()
+    movingWorld()
+    local banking = true
+    Enum.PlayerInteractionType = { Banker = 8 }
+    C_PlayerInteractionManager = { IsInteractingWithNpcOfType = function(kind) return kind == 8 and banking end }
+    local ns = load()
+    ns.OpenSorter()
+    ns.fire("BANKFRAME_OPENED")
+    ns.Ignore(2447, link(2447))
+    ns.Refresh()
+    right("keep", "Peacebloom")                             -- keeping is no reason not to bank it
+    eq(#used, 1) eq(#picked, 0)
+    banking = false                                         -- walked off, and nothing said so
+    right("vendor", "Cracked Bill")
+    eq(#used, 1)
+    ns.fire("BANKFRAME_CLOSED")
+    eq(MilkMoneySorter.shown, false)                        -- and the window goes with the bank
+    ns.OpenSorter()
+    right("vendor", "Cracked Bill")
+    eq(#used, 1)
+    -- the game's other word for it, and a vendor afterwards sells as ever
+    ns.fire("BANKFRAME_OPENED")
+    ns.fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 8)
+    eq(MilkMoneySorter.shown, false)
+    ns.fire("BANKFRAME_OPENED")
+    ns.fire("MERCHANT_SHOW")
+    right("vendor", "Cracked Bill")
+    eq(#used, 2)
+end)
+
+test("right-click adds a stack to a letter or a trade, and never uses it", function()
+    movingWorld()
+    local ns = load()
+    ns.fire("MAIL_SHOW")
+    letterSlots[1] = 99
+    -- changed since the window last looked: not moved, whatever is in the slot now
+    bags[1][2].stackCount = 9
+    right("vendor", "Cracked Bill")
+    eq(#picked, 0) eq(#used, 0) eq(letterSlots[2], nil)
+    bags[1][2].stackCount = 2
+    ns.Refresh()
+    right("vendor", "Cracked Bill")
+    eq(letterSlots[2], 50) eq(table.concat(picked, ","), "1:2") eq(hand, nil) eq(#used, 0)
+    right("auction", "Peacebloom")                          -- the game won't take this one: back it goes
+    eq(hand, nil) eq(#used, 0)
+    assert(MilkMoneySorter.note.text:find("Peacebloom can't go there.", 1, true), MilkMoneySorter.note.text)
+    for i = 1, 12 do letterSlots[i] = 1 end
+    picked = {}
+    right("vendor", "Silk Bandage")
+    eq(#picked, 0)
+    assert(MilkMoneySorter.note.text:find("no free slot", 1, true), MilkMoneySorter.note.text)
+    ns.fire("MAIL_CLOSED")
+    ns.fire("TRADE_SHOW")
+    right("vendor", "Silk Bandage")
+    eq(tradeSlots[1], 6450) eq(table.concat(picked, ","), "1:1") eq(#used, 0)
+    for i = 1, 6 do tradeSlots[i] = 1 end
+    picked = {}
+    right("vendor", "Cracked Bill")
+    eq(#picked, 0) eq(#used, 0)
+    ns.fire("TRADE_CLOSED")
+end)
+
+local function attachButton()
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.text == "Attach all" and f.scripts.OnClick then
+            return f
+        end
+    end
+end
+
+test("Attach all puts the To auction stacks on the letter, only at the mailbox, and never uses one", function()
+    movingWorld()
+    local ns = load()
+    ns.OpenSorter()
+    local b = attachButton()
+    eq(b.shown, false)                                      -- no mailbox
+    ns.fire("MAIL_SHOW")
+    eq(b.shown, true)
+    local listed = #ns.Sections().auction
+    assert(listed > 0)
+    local sorted = { #ns.Sections().vendor, listed }
+    b.scripts.OnEnter(b) b.scripts.OnLeave(b)
+    letterSlots[1] = 99
+    b.scripts.OnClick(b)
+    local on = 0
+    for i = 2, 12 do if letterSlots[i] then on = on + 1 end end
+    eq(#used, 0) eq(hand, nil) eq(letterSlots[1], 99)
+    for _, row in ipairs(ns.Sections().auction) do
+        if row.itemID == 2447 then eq(on, listed - 1)       -- the game refuses this one in the test
+        end
+    end
+    assert(on >= 1 and #picked >= on)
+    assert(MilkMoneySorter.note.text:find("Attached " .. on .. " stack", 1, true), MilkMoneySorter.note.text)
+    for _, slot in ipairs(picked) do                        -- only what is listed under To auction
+        local found = false
+        for _, row in ipairs(ns.Sections().auction) do found = found or (row.bag .. ":" .. row.slot) == slot end
+        assert(found, slot)
+    end
+    eq(#ns.Sections().vendor, sorted[1]) eq(#ns.Sections().auction, sorted[2])  -- nothing is re-sorted
+    -- a full letter takes nothing more, and says so
+    for i = 1, 12 do letterSlots[i] = 1 end
+    picked = {}
+    b.scripts.OnClick(b)
+    eq(#picked, 0)
+    assert(MilkMoneySorter.note.text:find("The letter is full", 1, true), MilkMoneySorter.note.text)
+    -- not with a second place open, in a fight, with a full hand, or after the mailbox has closed
+    letterSlots = {}
+    ns.fire("TRADE_SHOW")
     eq(b.shown, false)
+    b.scripts.OnClick(b)
+    ns.fire("TRADE_CLOSED")
+    InCombatLockdown = function() return true end b.scripts.OnClick(b)
+    InCombatLockdown = function() return false end
+    hand = { id = 1 } b.scripts.OnClick(b) hand = nil
+    ns.fire("MAIL_CLOSED")
+    b.scripts.OnClick(b)
+    eq(#picked, 0) eq(#used, 0)
+    -- the menu's Items page has no such button
+    local count = 0
+    ns.OpenWindow("sell")
+    for _, f in ipairs(frames) do if f.kind == "Button" and f.text == "Attach all" then count = count + 1 end end
+    eq(count, 1)
+end)
+
+-- The loot history and stats ------------------------------------------------------------------------
+local SPELL_NAMES = { [8613] = "Skinning", [2575] = "Mining", [2366] = "Herb Gathering", [3365] = "Opening",
+    [1804] = "Pick Lock", [921] = "Pick Pocket", [13262] = "Disenchant", [99001] = "Mining", [133] = "Fireball" }
+local NODE = "GameObject-0-1-2-3-1731-00000001"
+local function lootWorld()
+    farmWorld(KOBOLD, "Kobold Miner")
+    C_Spell = { GetSpellName = function(id) return SPELL_NAMES[id] end }
+    local ns = load()
+    return ns
+end
+local function cast(ns, id) ns.fire("UNIT_SPELLCAST_SENT", "player", "Thing", "guid", id) end
+local function take(ns, slots, coin)
+    lootWindow(slots)
+    ns.fire("LOOT_OPENED")
+    for i, slot in ipairs(slots) do
+        if slot.item then ns.fire("LOOT_SLOT_CLEARED", i) end
+    end
+    if coin then pay(ns, coin) end
+    ns.fire("LOOT_CLOSED")
+end
+local function logged(ns)
+    local out = {}
+    for _, e in ipairs(ns.history.loot) do out[#out + 1] = e.id .. "x" .. e.n .. ":" .. e.k end
+    return table.concat(out, ",")
+end
+local function stats(ns) return ns.StatTotals({ allChars = false }, time()) end
+
+test("loot is listed as it is taken, with what it came from", function()
+    local ns = lootWorld()
+    take(ns, { { coin = 250, from = { KOBOLD, 250 } }, { item = 2318, count = 2, from = { KOBOLD, 2 } } }, 250)
+    eq(logged(ns), "2318x2:kill")
+    local e = ns.history.loot[1]
+    eq(e.z, "Elwynn Forest") eq(e.from, "Kobold Miner") assert(e.v > 0) eq(e.t, time())
+    eq(stats(ns).bodies, 1) eq(stats(ns).items, 2) eq(stats(ns)["coin:kill"], 250)
+    -- the same corpse looted again is not another body
+    take(ns, { { item = 2318, count = 1, from = { KOBOLD, 1 } } })
+    eq(stats(ns).bodies, 1)
+    -- two corpses in one window are two; a corpse with only coin counts too
+    take(ns, { { item = 2318, count = 1, from = { KOBOLD2, 1 } }, { item = 2447, count = 1, from = { "Creature-0-1-2-3-299-00009", 1 } } })
+    take(ns, { { coin = 7, from = { "Creature-0-1-2-3-299-00010", 7 } } }, 7)
+    eq(stats(ns).bodies, 4)
+    -- what is left in the window was not looted
+    local before = #ns.history.loot
+    lootWindow({ { item = 6450, count = 1, from = { KOBOLD, 1 } } })
+    ns.fire("LOOT_OPENED") ns.fire("LOOT_CLOSED")
+    eq(#ns.history.loot, before)
+    -- nothing with history off
+    ns.db.record = false
+    take(ns, { { item = 2318, count = 1, from = { "Creature-0-1-2-3-299-00011", 1 } } })
+    eq(#ns.history.loot, before) eq(stats(ns).bodies, 4)
+end)
+
+test("skinning, mining, herbs, chests, lockboxes, fishing and pockets are told apart", function()
+    local ns = lootWorld()
+    local function one(spell, guid, id, count)
+        if spell then cast(ns, spell) end
+        take(ns, { { item = id or 2318, count = count or 1, from = { guid, count or 1 } } })
+        return ns.history.loot[#ns.history.loot].k
+    end
+    eq(one(8613, KOBOLD, 2318, 3), "skin")
+    eq(one(2575, NODE), "mine")
+    eq(one(99001, NODE), "mine")                            -- a higher rank, the same name: the same vein
+    eq(one(2366, "GameObject-0-1-2-3-1618-00000002", 2447), "herb")
+    eq(one(3365, "GameObject-0-1-2-3-2850-00000003"), "chest")
+    eq(one(nil, "GameObject-0-1-2-3-9999-00000004"), "object")  -- no telling what it was: not called a chest
+    eq(one(921, KOBOLD2), "pickpocket")
+    eq(one(3365, KOBOLD2), "kill")                          -- a chest's cast says nothing about a corpse
+    eq(one(133, KOBOLD), "kill")                            -- nor does a fireball
+    cast(ns, 8613) clock = clock + 60
+    eq(one(nil, KOBOLD), "kill")                            -- long ago
+    eq(one(nil, KOBOLD), "kill")                            -- and a cast explains one window only
+    IsFishingLoot = function() return true end
+    eq(one(nil, "GameObject-0-1-2-3-35591-00000005"), "fish")
+    eq(one(nil, "GameObject-0-1-2-3-35591-00000005"), "fish")
+    IsFishingLoot = nil
+    C_Item.GetItemIDByGUID = function(guid) return guid == "Item-1-0-1" and 4634 or 5524 end
+    eq(one(nil, "Item-1-0-1", 6450, 2), "lockbox")
+    eq(one(nil, "Item-1-0-2", 6450), "container")           -- a clam is no lockbox
+    cast(ns, 13262)
+    eq(one(13262, "Item-1-0-3"), "disenchant")
+    local s = stats(ns)
+    eq(s.skins, 1) eq(s.leather, 3) eq(s.veins, 1) eq(s.ore, 2) eq(s.herbs, 1) eq(s.chests, 1)
+    eq(s.catches, 2) eq(s.lockboxes, 1) eq(s.pockets, 1) eq(s.disenchants, 1)
+    assert(s["value:lockbox"] > 0)
+    clock = nil
+end)
+
+test("quests: how many, their gold, and their rewards in the list", function()
+    local ns = lootWorld()
+    GetQuestReward = function() end
+    GetNumQuestRewards = function() return 1 end
+    GetQuestItemLink = function() return link(6450) end
+    GetQuestItemInfo = function() return "n", "t", 2 end
+    ns.StartLoot()
+    GetQuestReward(0)
+    ns.fire("QUEST_TURNED_IN", 5, 0, 1200)
+    ns.fire("QUEST_TURNED_IN", 6, 0, 0)                     -- no gold: still a quest done
+    local s = stats(ns)
+    eq(s.quests, 2) eq(s.questGold, 1200) eq(s.items, 0)    -- a reward is no item looted
+    eq(logged(ns), "6450x2:quest")
+end)
+
+local function fill(ns, n)
+    -- n pickups, the oldest first; every 10th is leather, the rest bandages, with rising worth
+    local list = ns.history.loot
+    for i = 1, n do
+        local id = i % 10 == 0 and 2318 or 6450
+        list[#list + 1] = { t = time() - (n - i), c = ns.CharKey(), id = id, link = link(id), n = 1, v = i, k = "kill",
+            from = "Mob " .. i, z = i <= 5 and "Old Zone" or "Elwynn Forest" }
+    end
+end
+
+test("the list keeps the last 2000 pickups; counts by item keep every one", function()
+    local ns = lootWorld()
+    fill(ns, 2000)
+    take(ns, { { item = 2318, count = 4, from = { KOBOLD, 4 } } })
+    eq(#ns.history.loot, 2000)
+    eq(ns.history.loot[2000].n, 4) eq(ns.history.loot[1].from, "Mob 2")
+    local char = ns.CharData()
+    char.itemTotals = { [2318] = { name = "Light Leather", link = link(2318), n = 5000, v = 900000, times = 3000, zones = { ["Elwynn Forest"] = 5000 }, last = 5 } }
+    take(ns, { { item = 2318, count = 4, from = { KOBOLD2, 4 } } })
+    local rows = ns.LootByItem({ allChars = false }, time())
+    eq(#rows, 1) eq(rows[1].count, 5004) eq(rows[1].times, 3001) eq(rows[1].zone, "Elwynn Forest")
+    -- for a shorter time they are added up from the pickups kept
+    rows = ns.LootByItem({ allChars = false, seconds = 86400 }, time())
+    local count = 0
+    for _, row in ipairs(rows) do count = count + row.count end
+    eq(count, 1998 + 8)
+    -- saved data is cut to size and damaged entries dropped on load
+    local saved = ns.history
+    for _ = 1, 30 do saved.loot[#saved.loot + 1] = { t = 1 } end
+    local again = load(nil, nil, saved)
+    eq(#again.history.loot, 2000)
+    for _, e in ipairs(again.history.loot) do assert(e.link and e.v) end
+end)
+
+local function lootShown()
+    local out = {}
+    for _, f in ipairs(frames) do
+        if f.loot and f.shown then out[#out + 1] = f.loot end
+    end
+    return out
+end
+local function chipWith(start)
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and type(f.text) == "string" and f.text:find(start, 1, true) == 1 then return f end
+    end
+    error("no button " .. start)
+end
+local function typeInLoot(value)
+    for _, f in ipairs(frames) do
+        if f.kind == "EditBox" and f.search == "loot-every" then
+            f:SetText(value) f.scripts.OnTextChanged(f)
+            return
+        end
+    end
+    error("no loot search")
+end
+
+test("the Loot page shows a hundred at a time, and search and sort work on all of them", function()
+    local ns = lootWorld()
+    clock = 100 * 86400
+    fill(ns, 2000)
+    ns.db.chart.range = "all"
+    ns.OpenWindow("loot")
+    local rows = lootShown()
+    eq(#rows, 100) eq(rows[1].from, "Mob 2000") eq(rows[100].from, "Mob 1901")    -- newest first
+    local more = chipWith("Load 100 more")
+    assert(more.text:find("showing 100 of 2000", 1, true), more.text)
+    assert(texts():find("2000 pickups", 1, true), texts())
+    more.scripts.OnClick(more)
+    eq(#lootShown(), 200) eq(lootShown()[200].from, "Mob 1801")
+    ns.RefreshWindow()                                      -- a bag change doesn't fold the list up again
+    eq(#lootShown(), 200)
+    -- a search finds what is far past the rows drawn, and starts from the first hundred
+    typeInLoot("old zone")
+    eq(#lootShown(), 5) eq(lootShown()[1].from, "Mob 5")
+    assert(texts():find("5 of 2000 pickups", 1, true), texts())
+    eq(more.shown, false)
+    typeInLoot("")
+    eq(#lootShown(), 100)
+    chipWith("Load 100 more").scripts.OnClick(more)
+    eq(#lootShown(), 200)
+    -- sorting by worth puts the best of all 2000 first, not the best of those drawn
+    local function worth()
+        for _, f in ipairs(frames) do
+            if f.arrow and f.column and f.column.key == "value" and f.column.x == 402 then return f end
+        end
+        error("no worth heading")
+    end
+    local sorter = worth()
+    sorter.scripts.OnClick(sorter)
+    eq(#lootShown(), 100) eq(lootShown()[1].value, 2000)
+    sorter.scripts.OnClick(sorter)                          -- the other way: the least of all
+    eq(lootShown()[1].value, 1) eq(lootShown()[100].value, 100)
+    -- the last page says how many are left
+    typeInLoot("leather")                                   -- 200 of them
+    eq(#lootShown(), 100)
+    assert(chipWith("Load 100 more").text:find("showing 100 of 200", 1, true))
+    more.scripts.OnClick(more)
+    eq(#lootShown(), 200) eq(more.shown, false)
+    typeInLoot("")
+    -- every row can be reached
+    for _ = 1, 25 do if more.shown then more.scripts.OnClick(more) end end
+    eq(#lootShown(), 2000)
+    -- by item: added up
+    local byItem = chipWith("By item")
+    byItem.scripts.OnClick(byItem)
+    local items = lootShown()
+    eq(ns.db.chart.lootView, "items")
+    eq(#items, 0 + #ns.LootByItem({ allChars = false }, time()))
+    ns.db.chart.range = "month"
+    ns.RefreshWindow()
+    eq(#lootShown(), 2)
+    local r
+    for _, f in ipairs(frames) do if f.loot and f.shown then r = f break end end
+    r.scripts.OnEnter(r) r.scripts.OnLeave(r)
+    chipWith("Every pickup").scripts.OnClick(chipWith("Every pickup"))
+    ns.db.chart.range = "day"
+    clock = clock + 3 * 86400
+    ns.RefreshWindow()
+    eq(#lootShown(), 0)
+    assert(texts():find("Nothing here for this time yet", 1, true))
+    clock = nil
+end)
+
+test("the Stats page: counts, gold and totals over time, and where it came from", function()
+    local ns = lootWorld()
+    clock = 100 * 86400
+    ns.OpenWindow("stats")                                  -- with nothing yet
+    take(ns, { { coin = 250, from = { KOBOLD, 250 } }, { item = 2318, count = 2, from = { KOBOLD, 2 } } }, 250)
+    local ledger = ns.CharData().ledger
+    ledger[os.date("%Y-%m-%d", clock - 2 * 86400)] = { earned = { quests = 5000, vendor = 100 }, spent = { repairs = 300 }, played = 0, xp = 0 }
+    ledger[os.date("%Y-%m-%d", clock - 86400)] = { earned = { vendor = 900 }, spent = { travel = 200 }, played = 0, xp = 0 }
+    ns.CharData().samples = { { clock - 2 * 86400, 0, 0, 1000 }, { clock - 86400, 0, 0, 7000 }, { clock - 100, 0, 0, 6500 } }
+    local o = { allChars = false, seconds = 7 * 86400 }
+    local earned = ns.StatSeries("earned", o, clock)
+    eq(earned[1][2], 0) eq(earned[#earned][2], 5000 + 100 + 900 + 250)
+    local spent = ns.StatSeries("spent", o, clock)
+    eq(spent[#spent][2], 500)
+    for i = 2, #spent do assert(spent[i][2] >= spent[i - 1][2] and spent[i][1] > spent[i - 1][1]) end
+    local gold = ns.StatSeries("gold", o, clock)
+    eq(gold[1][2], 1000) eq(gold[#gold][2], 6500)
+    local sources = ns.GoldSources(o, clock)
+    eq(sources[1].label, "Quests") eq(sources[1].copper, 5000) eq(sources[2].label, "Vendor sales")
+    local worth = ns.LootSources(ns.StatTotals(o, clock))
+    eq(worth[1].label, "Kill") assert(worth[1].copper > 250)
+    ns.db.chart.range = "week"
+    ns.RefreshWindow()
+    local t = texts()
+    assert(t:find("BODIES LOOTED|1", 1, true), t)
+    assert(t:find("ITEMS LOOTED|2", 1, true), t)
+    assert(t:find("Loot and activity are counted from", 1, true))
+    for _, label in ipairs({ "Total earned", "Total spent", "Gold" }) do
+        local b = chipWith(label)
+        b.scripts.OnClick(b)
+        local drawn = 0
+        for _, f in ipairs(frames) do if f.kind == "Line" and f.shown then drawn = drawn + 1 end end
+        assert(drawn > 0, label)
+    end
+    eq(ns.db.chart.statsChart, "gold")
+    ns.db.chart.range = "day"
+    ns.RefreshWindow()
+    -- clearing history clears these too
+    ns.ClearHistory()
+    eq(#ns.history.loot, 0) eq(ns.history.statsSince, nil) eq(ns.StatTotals(o, clock).bodies, 0)
+    eq(#ns.LootByItem({ allChars = false }, clock), 0)
+    ns.RefreshWindow()
+    clock = nil
+end)
+
+local function spendWorld()
+    world() haul()
+    clock = 100 * 86400 + 43200
+    GetMerchantItemInfo = function(i)
+        local goods = { { "Spring Water", 125, 5 }, { "Tough Jerky", 25, 5 }, { "Bronze Axe", 900, 1 } }
+        return goods[i][1], "icon", goods[i][2], goods[i][3]
+    end
+    GetMerchantItemLink = function() return nil end
+    BuyMerchantItem, BuybackItem, TakeInboxItem = function() end, function() end, function() end
+    GetBuybackItemInfo = function() return "Old Boot", "icon", 40, 1 end
+    TaxiNodeName = function() return "Orgrimmar" end
+    TaxiNodeCost = function() return 110 end
+    GetTrainerServiceInfo = function() return "Heroic Strike" end
+    GetTrainerServiceCost = function() return 1000 end
+    return load()
+end
+
+local function spends(ns, o)
+    local out = {}
+    for _, r in ipairs(ns.SpendRows(o or { allChars = false }, clock)) do
+        out[#out + 1] = r.category .. "/" .. (r.what or (r.day and "(day)" or "-")) .. "/" .. r.amount
+    end
+    return table.concat(out, "; ")
+end
+
+test("each purchase is listed with what it was for; a name is never guessed", function()
+    local ns = spendWorld()
+    ns.fire("MERCHANT_SHOW")
+    BuyMerchantItem(1, 5) pay(ns, -125)
+    eq(spends(ns), "Vendor purchases/Spring Water x5/125")
+    ns.history.spends = {} ns.CharData().ledger = {}
+    -- two bought before either was paid for, then paid in one go
+    BuyMerchantItem(1, 5) BuyMerchantItem(2, 10) pay(ns, -175)
+    eq(spends(ns), "Vendor purchases/Spring Water x5, Tough Jerky x10/175")
+    ns.history.spends = {} ns.CharData().ledger = {}
+    -- a purchase that failed leaves no name on a payment of another price
+    BuyMerchantItem(3, 1) pay(ns, -77)
+    eq(spends(ns), "Vendor purchases/-/77")
+    ns.history.spends = {} ns.CharData().ledger = {}
+    clock = clock + 60
+    BuybackItem(1) pay(ns, -40)
+    eq(spends(ns), "Vendor purchases/Bought back Old Boot/40")
+    ns.fire("MERCHANT_CLOSED")
+    ns.history.spends = {} ns.CharData().ledger = {}
+    clock = clock + 60
+    ns.fire("TRAINER_SHOW") BuyTrainerService(1) pay(ns, -1000) ns.fire("TRAINER_CLOSED")
+    eq(spends(ns), "Training/Heroic Strike/1000")
+    ns.history.spends = {} ns.CharData().ledger = {}
+    TakeTaxiNode(1) pay(ns, -110)
+    eq(spends(ns), "Flights/Flight to Orgrimmar/110")
+    ns.history.spends = {} ns.CharData().ledger = {}
+    outbox.money = 500
+    SendMail("Stranger") pay(ns, -530)
+    local text = spends(ns)
+    assert(text:find("Mail and COD/Gold sent to Stranger/500", 1, true), text)
+    assert(text:find("Deposits and postage/Postage, letter to Stranger/30", 1, true), text)
+    ns.history.spends = {} ns.CharData().ledger = {}
+    clock = clock + 60
+    inbox = { { from = "Seller", money = 0, cod = 250, days = 3 } }
+    ns.fire("MAIL_SHOW") TakeInboxItem(1, 1) pay(ns, -250) ns.fire("MAIL_CLOSED")
+    eq(spends(ns), "Mail and COD/Cash on delivery to Seller/250")
+    local row = ns.SpendRows({ allChars = false }, clock)[1]
+    eq(row.when, clock) assert(row.zone ~= nil and row.who ~= nil)
+    -- with history off, nothing is listed
+    ns.history.spends = {}
+    ns.db.record = false
+    pay(ns, -5)
+    eq(#ns.history.spends, 0)
+    clock = nil
+end)
+
+test("spending from before purchases were listed is one row a day; rows always add up to the ring", function()
+    local ns = spendWorld()
+    local function day(ago) return os.date("%Y-%m-%d", clock - ago * 86400) end
+    local ledger = ns.CharData().ledger
+    ledger[day(0)] = { spent = { vendor = 1223 }, earned = {}, played = 0, xp = 0 }
+    ledger[day(3)] = { spent = { repairs = 300, travel = 100 }, earned = {}, played = 0, xp = 0 }
+    ledger[day(40)] = { spent = { training = 900 }, earned = {}, played = 0, xp = 0 }
+    ns.fire("MERCHANT_SHOW") BuyMerchantItem(1, 5) pay(ns, -125) ns.fire("MERCHANT_CLOSED")
+    eq(spends(ns), "Vendor purchases/Spring Water x5/125; Vendor purchases/(day)/1223; Flights/(day)/100; "
+        .. "Repairs/(day)/300; Training/(day)/900")
+    for _, seconds in ipairs({ 86400, 7 * 86400, 365 * 86400 }) do
+        local sum = 0
+        for _, r in ipairs(ns.SpendRows({ allChars = false, seconds = seconds }, clock)) do sum = sum + r.amount end
+        eq(sum, ns.LedgerTotals(ns.Ledgers(false), seconds, clock).spentTotal)
+    end
+    -- entries the list has dropped go back into their day's row
+    ns.history.spends = {}
+    assert(spends(ns):find("Vendor purchases/(day)/1348", 1, true), spends(ns))
+    clock = nil
+end)
+
+test("the spending table: newest first, sorted, filtered, searched, a hundred at a time", function()
+    local ns = spendWorld()
+    for i = 1, 230 do
+        clock = clock + 1
+        ns.Book("spent", i % 2 == 0 and "repairs" or "travel", i, "Thing " .. i)
+    end
+    ns.db.chart.range = "all"
+    ns.OpenWindow("spending")
+    local function shown()
+        local out = {}
+        for _, f in ipairs(frames) do if f.spend and f.shown then out[#out + 1] = f end end
+        return out
+    end
+    local function texts()
+        local out = {}
+        for _, f in ipairs(frames) do if f.kind == "FontString" and f.shown ~= false and f.text then out[#out + 1] = strip(f.text) end end
+        return table.concat(out, "|")
+    end
+    eq(#shown(), 100) eq(shown()[1].spend.what, "Thing 230") eq(shown()[100].spend.what, "Thing 131")
+    assert(texts():find("230 rows", 1, true))
+    local more = chipWith("Load 100 more  (showing 100 of 230)")
+    more.scripts.OnClick(more)
+    eq(#shown(), 200)
+    shown()[1].scripts.OnEnter(shown()[1]) shown()[1].scripts.OnLeave(shown()[1])
+    local function header(key)
+        for _, f in ipairs(frames) do
+            if f.column and f.column.key == key and f.arrow and f.parent.shown ~= false and f.column.label == (key == "when" and "When" or "Amount") then return f end
+        end
+    end
+    header("amount").scripts.OnClick(header("amount"))
+    eq(#shown(), 100) eq(shown()[1].spend.amount, 230)          -- a new order starts at the first hundred
+    header("when").scripts.OnClick(header("when"))
+    eq(shown()[1].spend.what, "Thing 230")
+    header("when").scripts.OnClick(header("when"))
+    eq(shown()[1].spend.what, "Thing 1")                        -- turned round: oldest first
+    local box
+    for _, f in ipairs(frames) do if f.search == "spends" then box = f end end
+    box:SetText("thing 22") box.scripts.OnTextChanged(box)
+    eq(#shown(), 11)
+    assert(texts():find("11 of 230 rows", 1, true), texts())
+    box:SetText("nothing like it") box.scripts.OnTextChanged(box)
+    eq(#shown(), 0) assert(texts():find(ns.NOTHING_MATCHES, 1, true))
+    box:SetText("") box.scripts.OnTextChanged(box)
+    ns.ClearHistory()
+    ns.RefreshWindow()
+    eq(#ns.history.spends, 0) eq(#shown(), 0)
+    assert(texts():find("Nothing spent in this time.", 1, true))
+    clock = nil
+end)
+
+test("a click on the panel always opens the Overview", function()
+    world() haul()
+    local ns = load()
+    local function press() ns.frame.scripts.OnMouseUp(ns.frame, "LeftButton") end
+    ns.db.chart.tab = "sellers"                             -- the page last looked at
+    press()
+    eq(MilkMoneyWindow.shown, true) eq(ns.db.chart.tab, "overview")
+    press()                                                 -- on the Overview already: it closes
+    eq(MilkMoneyWindow.shown, false)
+    ns.OpenWindow("sell")
+    press()                                                 -- open on another page: over to the Overview
+    eq(MilkMoneyWindow.shown, true) eq(ns.db.chart.tab, "overview")
+    MilkMoneyWindow:Hide()
+    ns.db.chart.tab = "spending"
+    ns.frame.moved = true                                   -- let go after dragging: no click
+    press()
+    eq(MilkMoneyWindow.shown, false) eq(ns.db.chart.tab, "spending")
+end)
+
+test("grey junk goes to vendor even with an auction price; only the player lists it", function()
+    vendorWorld()
+    auctionator({ [50] = 100000, [2318] = 40 })             -- a price once seen for the junk
+    local ns = load()
+    ns.fire("MERCHANT_SHOW")
+    assert(sortNames("vendor"):find("Cracked Bill", 1, true), sortNames("vendor"))
+    assert(not sortNames("auction"):find("Cracked Bill", 1, true), sortNames("auction"))
+    eq(MilkMoney.Where(link(50), 50, 2), "vendor")
+    eq(select(2, ns.StackValue({ count = 2, vendor = 28, auction = 100000, quality = 0 }, ns.db)), "vendor")
+    eq(select(2, ns.StackValue({ count = 2, vendor = 28, auction = 100000, quality = 1 }, ns.db)), "auction")
+    eq(ns.StackValue({ count = 1, vendor = 0, auction = 100000, quality = 0 }, ns.db), 0)  -- nobody buys it
+    ns.db.mode = "auction"                                  -- also when auction comes first
+    ns.Refresh()
+    assert(sortNames("vendor"):find("Cracked Bill", 1, true), sortNames("vendor"))
+    ns.db.mode = "best"
+    ns.Refresh()
+    drag("vendor", "Cracked Bill", "auction")               -- the player's own choice stands
+    assert(sortNames("auction"):find("Cracked Bill", 1, true), sortNames("auction"))
+    eq(MilkMoney.Where(link(50), 50, 2), "auction")
+end)
+
+test("Clear search is in the menu's gold, to show that a search is on", function()
+    vendorWorld()
+    local ns = load()
+    ns.fire("MERCHANT_SHOW")
+    local b = MilkMoneySorter.search and nil
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.text == "Clear search" and f.parent == MilkMoneySorter then b = f end
+    end
+    eq(b.bg.color, ns.ui.C.gold[1])
 end)
 
 test("copper only on sums under 10 silver; the net worth chart first", function()
@@ -3185,8 +4961,8 @@ test("what's new: once after an update, a welcome on a first install", function(
     eq(MilkMoneyNews, nil) eq(#timers, 1)                   -- waits out the fight
     InCombatLockdown = function() return false end
     runTimers()
-    assert(texts():find("What's new in Milk Money 0.11", 1, true))
-    -- every line has a row, Last loot first; it is on the panel, so there is no page to show
+    assert(texts():find("What's new in Milk Money 0.12", 1, true))
+    -- a line for each new page, each with a button to show it
     local function newsRows()
         local out = {}
         for _, f in ipairs(frames) do
@@ -3195,15 +4971,30 @@ test("what's new: once after an update, a welcome on a first install", function(
         return out
     end
     eq(#newsRows(), #ns.NEWS.news)
-    eq(newsRows()[1].title.text, "Last loot: what you just made")
-    eq(newsRows()[1].show.shown, false)
+    eq(#newsRows(), 3)
+    eq(newsRows()[1].title.text, "Loot") eq(newsRows()[2].title.text, "Stats")
+    eq(newsRows()[3].title.text, "The sell and sort window")
+    eq(newsRows()[1].show.shown, true)
     ns.ShowNews("welcome")
     eq(#newsRows(), #ns.NEWS.welcome)
     ns.ShowNews("news")
-    for _, f in ipairs(frames) do
-        if f.kind == "Button" and f.text == "Show me" and f.parent.page == "sell" then f.scripts.OnClick(f) end
+    local function showMe(pageKey)
+        for _, f in ipairs(frames) do
+            if f.kind == "Button" and f.text == "Show me" and f.parent.page == pageKey then f.scripts.OnClick(f) return end
+        end
+        error("no Show me for " .. pageKey)
     end
-    eq(MilkMoneyNews.shown, false) eq(ns.db.chart.tab, "sell")
+    -- the card stays open, so that the next line's page can be shown too; it moves out of the middle
+    showMe("loot")
+    eq(MilkMoneyNews.shown, true) eq(MilkMoneyWindow.shown, true) eq(ns.db.chart.tab, "loot")
+    eq(MilkMoneyNews.point[1], "BOTTOMRIGHT")
+    MilkMoneyNews:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 5, -5)      -- dragged somewhere by the player
+    showMe("stats")
+    eq(MilkMoneyNews.shown, true) eq(ns.db.chart.tab, "stats")
+    eq(MilkMoneyNews.point[1], "TOPLEFT")                    -- and left where they put it
+    MilkMoneyNews:Hide()                                    -- until the player closes it
+    SlashCmdList.MILKMONEY("news")
+    eq(MilkMoneyNews.point[1], "CENTER")
     SlashCmdList.MILKMONEY("news")
     eq(MilkMoneyNews.shown, true)
     world() haul()
@@ -3391,10 +5182,11 @@ test("RestedXP: held stacks are not counted, sold or sorted, and can be released
     eq(table.concat(keys, ","), "101")                      -- one stack: the smallest that covers 3 (the 4)
     eq(shown(ns):match("To vendor=[^,]*"), "To vendor=24s 56c")        -- 12 bandages and the junk, not the 4
     eq(#ns.result.kept, 1) eq(ns.result.kept[1].where, "guide") eq(ns.result.kept[1].count, 4) eq(ns.result.kept[1].step, 1)
-    local slots = {}
-    for _, job in ipairs(ns.VendorSlots()) do slots[#slots + 1] = job.bag * 100 + job.slot end
+    local sections, slots = ns.Sections(), {}
+    for _, row in ipairs(sections.vendor) do slots[#slots + 1] = row.key end
     table.sort(slots)
-    eq(table.concat(slots, ","), "5,6,102")                 -- the Sell button leaves the held stack
+    eq(table.concat(slots, ","), "5,6,102")                 -- the held stack is not among those to vendor
+    eq(#sections.keep, 1) eq(sections.keep[1].key, 101) eq(sections.keep[1].step, 1)
     eq(MilkMoney.Where(link(6450), 6450, 10), nil)          -- the bags plugin leaves them all
     assert(MilkMoney.Where(link(50), 50, 2))
     -- more than one stack holds: the biggest first
@@ -3405,18 +5197,30 @@ test("RestedXP: held stacks are not counted, sold or sorted, and can be released
     table.sort(keys)
     eq(table.concat(keys, ","), "5,101")                    -- 10, then the smallest that covers the other 3
     ns.Refresh()
-    -- the Items page says which step, and Sell releases it
+    -- the Items page says which step; dragging it out of Keep releases it
     ns.OpenWindow("sell")
-    local row
-    for _, f in ipairs(frames) do if f.row and f.shown and f.cells and f.cells.keep and f.row.where == "guide" then row = f end end
-    eq(row.cells.where.text, "Step 1") eq(row.cells.keep.text, "Sell")
-    eq(#ns.SellList("kept"), 1)
-    row.cells.keep.scripts.OnClick(row.cells.keep)
+    local column = {}
+    for _, f in ipairs(frames) do
+        if f.info and f.view and not f.view.sell then column[f.section] = f end
+    end
+    local function move(from, to)
+        for _, r in ipairs(column[from].rows) do
+            if r.shown and r.row.itemID == 6450 then
+                r.scripts.OnDragStart(r)
+                column[to].mouseOver = true
+                r.scripts.OnDragStop(r)
+                column[to].mouseOver = false
+                return r
+            end
+        end
+        error("no bandage in " .. from)
+    end
+    local held = column.keep.rows[1]
+    eq(held.row.itemID, 6450) eq(held.value.text, "Step 1")
+    move("keep", "vendor")
     eq(next(ns.GuideSlots()), nil) eq(ns.char.guideSell[6450], true) eq(#ns.result.kept, 0)
     -- keeping it takes that back
-    for _, f in ipairs(frames) do
-        if f.row and f.shown and f.cells and f.cells.keep and f.row.itemID == 6450 then f.cells.keep.scripts.OnClick(f.cells.keep) break end
-    end
+    move("vendor", "keep")
     eq(ns.db.ignored[6450], "Silk Bandage") eq(ns.char.guideSell[6450], nil)
     ns.db.ignored[6450] = nil
     ns.Refresh()
@@ -3471,16 +5275,20 @@ local function pick(column, label)
     click(lines[label])
 end
 
-test("tables: sort both ways with an arrow, search, filter and clear", function()
+test("tables: sort both ways with an arrow, a filter's menu, search and clear", function()
     world() haul()
+    clock = 100 * 86400
     local ns = load()
-    ns.OpenWindow("sell")
+    ns.RecordSale("a", "Beta", 20, 500, clock)
+    ns.RecordSale("a", "alpha", 3, 900, clock)
+    ns.RecordSale("a", "Gamma", 7, 100, clock)
+    ns.OpenWindow("sellers")
     local function listed()
-        local rows = {}
+        local out = {}
         for _, f in ipairs(frames) do
-            if f.row and f.shown and f.cells and f.cells.keep then rows[#rows + 1] = f.row.name end
+            if f.row and f.shown and f.cells and f.parent.kind == "Frame" and f.row.earned then out[#out + 1] = f.row.name end
         end
-        return table.concat(rows, ",")
+        return table.concat(out, ",")
     end
     local function arrows()
         local out = {}
@@ -3489,72 +5297,40 @@ test("tables: sort both ways with an arrow, search, filter and clear", function(
         end
         return table.concat(out, ",")
     end
-    eq(listed(), "Light Leather,Silk Bandage,Peacebloom,Cracked Bill")
-    eq(arrows(), "value down")
-    click(heading("value"))
-    eq(listed(), "Cracked Bill,Peacebloom,Silk Bandage,Light Leather")
-    eq(arrows(), "value up")
-    eq(ns.db.chart.itemSort, "value") eq(ns.db.chart.sortDir.sell, "asc")
-    click(heading("name"))                                  -- text starts A to Z
-    eq(listed(), "Cracked Bill,Light Leather,Peacebloom,Silk Bandage")
-    eq(arrows(), "name up")
-    click(heading("name"))
-    eq(listed(), "Silk Bandage,Peacebloom,Light Leather,Cracked Bill")
-    eq(arrows(), "name down")
-    click(heading("count"))                                 -- another column starts its own way again
-    eq(arrows(), "count down")
-    assert(listed():find("^Light Leather"), listed())
-    click(heading("value"))
-    -- search: the name or the type, whatever the case
-    eq(clearOf("sell").shown, false)
-    search("sell", "LEATH")
-    eq(listed(), "Light Leather")
-    assert(texts():find("1 of 4 stacks", 1, true), texts())
-    eq(clearOf("sell").shown, true)
-    search("sell", "herb")
-    eq(listed(), "Peacebloom")
-    search("sell", "zzz")
+    click(heading("earned"))
+    eq(listed(), "alpha,Beta,Gamma") eq(arrows(), "earned down")
+    click(heading("earned"))
+    eq(listed(), "Gamma,Beta,alpha") eq(arrows(), "earned up")
+    eq(ns.db.chart.sort, "earned") eq(ns.db.chart.sortDir.sellers, "asc")
+    click(heading("name", "Item"))                          -- text starts A to Z
+    eq(listed(), "alpha,Beta,Gamma") eq(arrows(), "name up")
+    click(heading("name", "Item"))
+    eq(listed(), "Gamma,Beta,alpha") eq(arrows(), "name down")
+    click(heading("qty", "Sold"))                           -- another column starts its own way again
+    eq(arrows(), "qty down") eq(listed(), "Beta,Gamma,alpha")
+    eq(clearOf("sellers").shown, false)
+    search("sellers", "ALPH")
+    eq(listed(), "alpha") eq(clearOf("sellers").shown, true)
+    search("sellers", "%")                                  -- plain text, not a pattern
     eq(listed(), "")
     assert(texts():find(ns.NOTHING_MATCHES, 1, true))
-    search("sell", "%")                                     -- plain text, not a pattern
-    eq(listed(), "")
-    click(clearOf("sell"))
-    eq(listed(), "Light Leather,Silk Bandage,Peacebloom,Cracked Bill")
-    eq(search("sell", "").text, "")
-    eq(clearOf("sell").shown, false)
-    -- a filter on a column of text offers what is there
-    click(heading("category").funnel)
-    local lines = menuLines()
-    assert(lines:find("^All,") and lines:find("Herbs", 1, true) and lines:find("Leather", 1, true), lines)
-    click(heading("category").funnel)                       -- the same button closes it
+    click(clearOf("sellers"))
+    eq(listed(), "Beta,Gamma,alpha") eq(search("sellers", "").text, "")
+    click(heading("qty", "Sold").funnel)
+    assert(menuLines():find("^All,"), menuLines())
+    click(heading("qty", "Sold").funnel)                    -- the same button closes it
     eq(menuLines(), "")
-    pick("category", "Herbs")
-    eq(listed(), "Peacebloom")
-    eq(menuLines(), "")
-    eq(heading("category").funnel.on, true) eq(heading("value").funnel.on, false)
-    click(heading("category").funnel)                       -- still offering the others
-    assert(menuLines():find("Leather", 1, true), menuLines())
-    click(heading("category").funnel)
-    pick("category", "All")
-    eq(#ns.SellList("all"), 4)
-    eq(heading("category").funnel.on, false)
-    -- a filter on numbers is a least value, and filters add up
-    pick("count", "10 or more")
-    for _, row in ipairs(ns.result.items) do
-        eq(listed():find(row.name, 1, true) ~= nil, row.count >= 10, row.name)
-    end
-    pick("value", "100g or more")
+    pick("qty", "5 or more")
+    eq(listed(), "Beta,Gamma") eq(heading("qty", "Sold").funnel.on, true)
+    pick("earned", "100g or more")                          -- filters add up
     eq(listed(), "")
-    click(clearOf("sell"))
-    eq(listed(), "Light Leather,Silk Bandage,Peacebloom,Cracked Bill")
-    -- every column but the button's has a heading to sort by; Sell at is filtered by the buttons above
-    for _, key in ipairs({ "name", "count", "category", "where", "value" }) do click(heading(key)) end
-    eq(heading("where").funnel, nil) eq(heading("name").funnel, nil)
-    -- a click away from the menu closes it, and so does closing the window
-    click(heading("count").funnel)
+    click(clearOf("sellers"))
+    eq(heading("qty", "Sold").funnel.on, false)
+    click(heading("qty", "Sold").funnel)
     assert(menuLines() ~= "")
     ns.ui.closeMenu()
     eq(menuLines(), "")
+    clock = nil
 end)
 
 test("tables: what is unknown sorts last either way, and the saved choice holds", function()

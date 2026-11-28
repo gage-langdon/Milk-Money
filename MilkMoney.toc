@@ -2,7 +2,7 @@
 ## Title: Milk Money
 ## Notes: What you are worth and where your gold goes, for each character and all of them together.
 ## Author: Milk Money contributors
-## Version: 0.11.0
+## Version: 0.12.2
 ## Category: Bags & Inventory
 ## X-License: MIT
 ## SavedVariables: MilkMoneyDB, MilkMoneyHistory
@@ -25,15 +25,19 @@ Mail.lua
 Sales.lua
 Ledger.lua
 Farm.lua
+LootLog.lua
 Toast.lua
 Alerts.lua
 Display.lua
 Window.lua
 Tables.lua
+Sorter.lua
 OverviewPage.lua
 SpendingPage.lua
 FarmPage.lua
 ItemsPage.lua
+LootPage.lua
+StatsPage.lua
 News.lua
 Buttons.lua
 Options.lua

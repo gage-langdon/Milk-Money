@@ -125,19 +125,6 @@ wide("spending", "Spending", "Find where your gold leaks", "Repairs. Flights. Fe
 wide("sellers", "Best sellers", "Farm what actually pays", "Stop farming for vendor prices.")
 wide("items", "Items", "Sell smart. Keep what matters.", "Never vendor a fortune again.")
 
-# The Sell button at a vendor, ringed. The ring is placed in the 961 wide crop's own pixels.
-def ring(x, y, w, h):
-    k = 1400 / 961
-    return ('<div style="position:absolute;left:%dpx;top:%dpx;width:%dpx;height:%dpx;border:5px solid #f2c14e;border-radius:12px;'
-            'box-shadow:0 0 0 3px #5a3a28,0 0 34px 8px rgba(242,193,78,.75)"></div>') % (
-        100 + (x - 14) * k - 11, 320 + y * k - 11, w * k + 22, h * k + 22)
-
-
-wide("sell", "One-click selling at any vendor", "Sell your loot in one click", "Junk is just the start.",
-     ["Everything best sold to a vendor", "Kept items stay", "Better auction items stay"],
-     extra=ring(111, 212, 323, 53))
-
-
 # The panel's two layouts, last on the page.
 def sized(name, width):
     w, h = Image.open(os.path.join(HERE, "src", name + ".png")).size

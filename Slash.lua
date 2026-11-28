@@ -12,8 +12,9 @@ function ns.Ignore(itemID, link)
     if not name and C_Item and C_Item.GetItemNameByID then
         name = C_Item.GetItemNameByID(itemID)
     end
-    ns.db.ignored[itemID] = name or ("item " .. itemID)
-    ns.Print(("Keeping %s: it is not counted anywhere."):format(ns.db.ignored[itemID]))
+    name = name or ("item " .. itemID)
+    ns.SetKept(itemID, name)
+    ns.Print(("Keeping %s: it is not counted anywhere."):format(name))
     ns.ApplySettings()
 end
 
@@ -37,9 +38,9 @@ end
 
 function commands.unignore(rest)
     local id, name = itemFrom(rest)
-    if id and ns.db.ignored[id] then
-        ns.Print(("Counting %s again."):format(name or ns.db.ignored[id]))
-        ns.db.ignored[id] = nil
+    if id and ns.IsKept(id) then
+        ns.Print(("Counting %s again."):format(name or ns.db.ignored[id] or "that item"))
+        ns.SetKept(id, nil)
     else
         ns.Print("That item isn't kept.")
     end
@@ -49,6 +50,7 @@ function commands.menu() ns.ToggleWindow() end
 function commands.chart() ns.OpenWindow("overview") end
 function commands.sales() ns.OpenWindow("sellers") end
 function commands.news() ns.ShowNews("news") end
+function commands.sort() ns.ToggleSorter() end
 
 commands.keep, commands.count = commands.ignore, commands.unignore
 
@@ -62,6 +64,7 @@ end
 local HELP = {
     "/milkmoney - settings",
     "/milkmoney menu - the menu",
+    "/milkmoney sort - the sorting window",
     "/milkmoney chart or sales - value over time, best sellers",
     "/milkmoney news - what's new",
     "/milkmoney show, hide or toggle",

@@ -21,6 +21,10 @@ function ns.LoadHistory(saved)
         data.items = {}
     end
     data.transit = ns.LoadTransit(data.transit)
+    data.loot = ns.LoadLootLog(data.loot)
+    data.spends = ns.LoadSpends(data.spends)
+    data.priceTimes = ns.LoadPriceTimes(data.priceTimes)
+    data.ownGold = ns.LoadOwnGold(data.ownGold)
     for key, char in pairs(data.chars) do
         if type(char) ~= "table" then
             data.chars[key] = nil
@@ -37,6 +41,8 @@ function ns.LoadHistory(saved)
             end
             char.ledger = ns.LoadLedger(char.ledger)
             char.farm = ns.LoadFarm(char.farm)
+            char.stats = ns.LoadStats(char.stats)
+            char.itemTotals = ns.LoadItemTotals(char.itemTotals)
         end
     end
     return data
@@ -247,6 +253,8 @@ function ns.ClearHistory()
         ns.history.chars[key] = nil
     end
     ns.history.transit = {}
+    ns.history.loot, ns.history.statsSince, ns.history.ownGold = {}, nil, {}
+    ns.history.spends = {}
     ns.Identify()
     ns.RefreshWindow()
 end

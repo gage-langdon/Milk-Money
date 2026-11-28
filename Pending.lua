@@ -5,16 +5,19 @@
 -- counted in exactly one of them:
 --   the mailbox is trusted for every letter in it, and
 --   each letter not seen before takes the units it sold out of the remembered auctions.
+-- A listing counts as what it is expected to sell for until something says otherwise: a sale letter, a look at
+-- the auction list, or a letter bringing the item back unsold, from when it counts as the item it is again.
 
 local _, ns = ...
 
 local MAIL_DAYS = 30        -- how long auction letters are kept
 local HOUSE_CUT = 5         -- percent, for sales whose letter has not been seen
 local ASK_AFTER = 3         -- seconds to let other addons ask for the list first
+local ATTACHMENTS = 16      -- the most items one letter holds
 
 function ns.LoadPending(saved)
     local char = type(saved) == "table" and saved or {}
-    for _, key in ipairs({ "auctions", "letters" }) do
+    for _, key in ipairs({ "auctions", "letters", "returns" }) do
         if type(char[key]) ~= "table" then
             char[key] = {}
         end
@@ -107,6 +110,91 @@ function ns.TakeSold(name, count, beforeLook)
     end
 end
 
+-- Unsold -------------------------------------------------------------------------------------------
+
+-- The game's own subjects for the letters that bring an auction back, in the player's language, as patterns.
+local function returnPatterns()
+    local out = {}
+    for _, subject in ipairs({ AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT }) do
+        if type(subject) == "string" and subject:find("%s", 1, true) then
+            local safe = subject:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
+            out[#out + 1] = "^" .. safe:gsub("%%%%s", ".+") .. "$"
+        end
+    end
+    return out
+end
+
+-- This many units of an item came back: they are no longer on auction. Sold entries are never among them. One
+-- of the same name goes first, so that of two items alike but for their ending the right one goes.
+function ns.TakeReturned(itemID, name, count)
+    local ids = {}
+    for id, auction in pairs(ns.char.auctions) do
+        if not auction.taken and not auction.sold and auction.itemID == itemID then
+            ids[#ids + 1] = id
+        end
+    end
+    table.sort(ids, function(a, b)
+        local x, y = ns.char.auctions[a], ns.char.auctions[b]
+        if (x.name == name) ~= (y.name == name) then
+            return x.name == name
+        end
+        if (x.qty == count) ~= (y.qty == count) then
+            return x.qty == count
+        end
+        return a < b
+    end)
+    for _, id in ipairs(ids) do
+        if count <= 0 then
+            return
+        end
+        local auction = ns.char.auctions[id]
+        local units = math.min(count, auction.qty)
+        auction.total = auction.total * (auction.qty - units) / auction.qty
+        auction.qty = auction.qty - units
+        auction.touched = true
+        auction.taken = auction.qty == 0 or nil
+        count = count - units
+    end
+end
+
+-- Each return letter not seen before, once. A letter older than the last look at the auctions is already
+-- missing from them.
+local function readReturns()
+    local patterns, found, seen = returnPatterns(), {}, {}
+    for i = 1, #patterns > 0 and GetInboxNumItems() or 0 do
+        local _, _, _, subject = GetInboxHeaderInfo(i)
+        local daysLeft = select(7, GetInboxHeaderInfo(i))
+        local back = false
+        for _, pattern in ipairs(patterns) do
+            back = back or (type(subject) == "string" and not (issecretvalue and issecretvalue(subject))
+                and subject:find(pattern) ~= nil)
+        end
+        if back and not GetInboxInvoiceInfo(i) then
+            for slot = 1, ATTACHMENTS do
+                local name, itemID, _, count = GetInboxItem(i, slot)
+                if itemID then
+                    count = count and count > 0 and count or 1
+                    local key = subject .. "|" .. itemID .. "|" .. count
+                    found[key] = (found[key] or 0) + 1
+                    seen[key] = seen[key] or {}
+                    table.insert(seen[key], { name = name, itemID = itemID, count = count, daysLeft = daysLeft or MAIL_DAYS })
+                end
+            end
+        end
+    end
+    for key, n in pairs(found) do
+        table.sort(seen[key], function(a, b) return a.daysLeft > b.daysLeft end)  -- newest first
+        for i = 1, n - (ns.char.returns[key] or 0) do
+            local back = seen[key][i]
+            local sentAt = math.min(time(), time() - (MAIL_DAYS - back.daysLeft) * 86400)
+            if not (ns.char.readAt and sentAt < ns.char.readAt) then
+                ns.TakeReturned(back.itemID, back.name, back.count)
+            end
+        end
+    end
+    ns.char.returns = found
+end
+
 function ns.ReadMail()
     local gold, letters, seen = 0, {}, {}
     for i = 1, GetInboxNumItems() or 0 do
@@ -138,6 +226,7 @@ function ns.ReadMail()
             ns.TakeSold(letter.name, letter.count, ns.char.readAt ~= nil and sentAt < ns.char.readAt)
         end
     end
+    readReturns()
     ns.char.letters, ns.char.mail, ns.char.mailAt = letters, gold, time()
     ns.boxUnknown = ns.ReadBox()
     ns.QueueRefresh()
@@ -180,6 +269,25 @@ local function ask()
     end)
 end
 
+-- Reading the mail looks prices up, and a price addon may ask for an item's data while doing so. The game can
+-- answer "item loaded" before that call returns, so a read must never start from inside a read, and news of
+-- loaded items is acted on a moment later, once for however many came. (Reading straight from that news ran into
+-- itself until the game gave up with "C stack overflow".)
+local RELOOK = 0.5
+local reading, relook = false, false
+
+local function readMail()
+    if reading then
+        return
+    end
+    reading = true
+    local ok, err = pcall(ns.ReadMail)
+    reading = false  -- also after an error, or the mail would never be read again
+    if not ok then
+        error(err, 0)
+    end
+end
+
 local events = {
     AUCTION_HOUSE_SHOW = function()
         houseOpen = true
@@ -197,12 +305,18 @@ local events = {
     MAIL_CLOSED = function() mailOpen = false end,
     MAIL_INBOX_UPDATE = function()
         if mailOpen then
-            ns.ReadMail()
+            readMail()
         end
     end,
     ITEM_DATA_LOAD_RESULT = function()
-        if mailOpen and ns.boxUnknown then
-            ns.ReadMail()
+        if mailOpen and ns.boxUnknown and not reading and not relook then
+            relook = true
+            C_Timer.After(RELOOK, function()
+                relook = false
+                if mailOpen and ns.boxUnknown then
+                    readMail()
+                end
+            end)
         end
     end,
 }

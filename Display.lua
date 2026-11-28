@@ -264,19 +264,25 @@ local function dockButton(page)
         if page.sub then
             GameTooltip:AddLine(page.sub, SUB[1] + 0.2, SUB[2] + 0.2, SUB[3] + 0.2, true)
         end
-        if keeps then
-            GameTooltip:AddLine("Drop an item from your bags here to keep it: it is no longer counted or sorted.", LABEL[1], LABEL[2], LABEL[3], true)
-        end
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return b
 end
 
+-- A shortcut to each page, in the menu's order but for Items, which is last: at the right, where its count shows.
 local function shortcuts()
     if #dock == 0 then
+        local items
         for _, page in ipairs(ns.pages or {}) do
-            dock[#dock + 1] = dockButton(page)
+            if page.key == "sell" then
+                items = page
+            else
+                dock[#dock + 1] = dockButton(page)
+            end
+        end
+        if items then
+            dock[#dock + 1] = dockButton(items)
         end
     end
     return dock
@@ -622,7 +628,7 @@ function ns.CreateDisplay()
         if button == "RightButton" then
             ns.OpenOptions()
         elseif button == "LeftButton" and not self.moved then
-            ns.ToggleWindow()
+            ns.ClickPanel()
         end
         self.moved = nil
     end)

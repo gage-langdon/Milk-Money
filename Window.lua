@@ -86,9 +86,19 @@ local function chart()
     return ns.db.chart
 end
 
+-- Where the time range of the page on show is kept: most share one; a page with a rangeKey has its own.
+local function rangeKey()
+    for _, page in ipairs(ns.pages) do
+        if page.key == chart().tab then
+            return page.rangeKey or "range"
+        end
+    end
+    return "range"
+end
+
 local function seconds()
     for _, range in ipairs(RANGES) do
-        if range.key == chart().range then
+        if range.key == chart()[rangeKey()] then
             return range.seconds
         end
     end
@@ -719,8 +729,8 @@ local function build()
     -- pages that show what is there now, not over time, have no time range
     local ranges = CreateFrame("Frame", nil, head)
     ranges:SetAllPoints()
-    buttonRow(ranges, WIDTH - NAV_W - 16 - width, -14, RANGES, function() return chart().range end,
-        function(v) chart().range = v offset = 0 end)
+    buttonRow(ranges, WIDTH - NAV_W - 16 - width, -14, RANGES, function() return chart()[rangeKey()] end,
+        function(v) chart()[rangeKey()] = v offset = 0 end)
     table.insert(refreshers, function()
         local page = currentPage()
         heading:SetText(page.title or page.label)
@@ -798,6 +808,15 @@ function ns.ToggleWindow()
         window:Hide()
     else
         ns.OpenWindow()
+    end
+end
+
+-- A click on the panel itself: always the Overview. On it already, the menu closes.
+function ns.ClickPanel()
+    if window and window:IsShown() and chart().tab == "overview" then
+        window:Hide()
+    else
+        ns.OpenWindow("overview")
     end
 end
 

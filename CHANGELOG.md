@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.12.2
+
+- Fixed mail being counted twice: what you took from the mailbox could stay counted as **In mail** until you opened it again, if the mailbox closed before it reported the change.
+
+## 0.12.1
+
+- At the mailbox, **Attach all** in the sell and sort window puts the **To auction** stacks on your letter, up to the 12 a letter holds.
+- Fixed prices from **Daylight UI** for items with a random ending, such as "of the Tiger": they got the price of the cheapest ending, which could sort a valuable one to vendor.
+- With more than one price addon, the automatic price source now takes the latest scan even when two are from the same day, for Auctionator prices saved from this version on.
+
+## 0.12.0
+
+- A **Loot** page: your account's last 2,000 pickups with when, where, from what and what each was worth, or added up by item (all-time counts keep every pickup). Search, filter and sort all of them; a hundred show at a time.
+- A **Stats** page: counts such as bodies looted, chests opened, skins, ore veins, herbs, lockboxes and quests, charts of your gold and of what you earned and spent over time, and where your gold and loot value came from. Loot and activity are counted from this version on.
+- A new **sell and sort window** (also the menu's **Items** page): drag items between **Keep**, **To vendor** and **To auction**, search and sort them, and at a vendor select up to 12 stacks to sell and click **Sell** three times. Choose in the settings where it opens; `/milk sort` opens it any time, and it closes along with the vendor, auction house, mailbox or trade. Right-click works as in the bags: it sells to a vendor (never kept items), or moves an item to the bank, a letter or a trade.
+- **Zones** now count only what you loot there, with an **Include quests** switch (off to begin with), and show gold an hour after 30 minutes in a zone.
+- **Grey junk** is always sorted to vendor, even when an auction price was once seen for it.
+- Fixed a **C stack overflow** error with the mailbox open and Auctionator installed: Milk Money could start reading the mail again from inside its own price lookup, over and over.
+- **Overview** and **Stats** no longer count mail as earned, and take auction sales from your sale letters, past ones too. Gold mailed between your own characters is no longer mistaken for someone else's.
+- **Spending** has a table of where your money went, newest first, with search, sorting and filters, a hundred rows at a time. Purchases are listed one by one from this version on; earlier spending shows as one total for each day and category.
+- An auction that comes back by mail, expired or cancelled, stops counting as pending as soon as the mailbox shows it. Before, it could count twice until the auction house was opened again.
+- **Spending** is about spending only, with its categories listed largest first. What you earned is on **Stats** and **Overview**.
+
 ## 0.11.0
 
 - **Last loot** on the panel: what your last kill, chest, node, catch or quest was worth, coin and items together. Hover the panel to see where it came from and what was in it; skinning shows on its own, named for the mob. A setting hides it.
