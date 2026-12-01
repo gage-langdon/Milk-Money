@@ -1,47 +1,76 @@
 ![Milk Money](listing/out/banner.png)
 
-**Milk Money** shows what your account is worth and tells you where each item sells best. Your net-worth adds up in real time each time you pick up gold or items.
+**Milk Money** tells you what to sell where, what you're worth, and what's making you gold.
+
+1.  **Sorts your loot for you:** what to vendor, and what to auction.
+2.  **Sells and mails it fast:** one click for a stack to a vendor or onto a letter to your bank alt.
+3.  **Adds up your net worth:** your gold plus everything unsold, across your characters.
+4.  **Follows your money:** where it comes from, and where it goes.
+5.  **Shows what pays best:** so you farm the right things.
+
+***
+
+### 1. Sorted into vendor or auction, automatically
+
+![Sorted for you, right when you need it](listing/out/sorting.png)
+
+Each stack counts at its auction price or its vendor price, whichever pays more. Grey junk always counts to vendor. An auction has to be worth the trouble: set the minimum a stack must earn over the vendor price, from 1 silver to 10 gold. Auction prices are reduced by the auction house cut.
+
+At a vendor, the auction house, a mailbox, a trade or with your bags open, a window beside your bags shows three sections: **Keep**, **To vendor** and **To auction**. Switch off any of these in the settings.
+
+*   **Drag items** between the sections to sort them your way. Milk Money remembers.
+*   **Keep what you use**, such as leather for leatherworking.
+*   Levelling with **RestedXP**? Items the loaded guide's steps still ask for are held back.
+
+![Sell smart. Keep what matters.](listing/out/items.png)
+
+The menu's **Items** page has the same three sections: search by name, and sort by last added, A to Z or value.
+
+***
+
+### 2. Sell to a vendor or mail your bank alt, fast
+
+*   **Right-click a stack** in that window: at a vendor it sells, and at a mailbox it goes on your letter.
+*   **Sell all** chooses the stacks listed under **To vendor**, up to 12, and sells them once you confirm. You can also pick your own and sell them with two clicks.
+*   **Attach all** puts the **To auction** stacks on your letter in one click, up to the 12 a letter holds. Address it to your bank alt and send.
+
+**Nothing sells or sends by itself.** Milk Money never buys, posts or deletes anything.
+
+***
+
+### 3. Your net worth, unsold items and all
+
+![How much gold are you sitting on?](listing/out/networth.png)
+
+The game only shows your coin. **Net worth = gold + bag items to vendor + bag items to auction + pending auctions + mail.**
+
+*   **Gold, Auction pending and In mail** are added up across every character that can trade with the one you're on (same server and faction), so a bank alt counts.
+*   **To vendor** and **To auction** on the panel are the character you're playing.
+*   **Total** is everything, including items waiting in your other characters' bags.
+*   **Today** and **This session** show how your net worth has changed, including loot you haven't sold yet.
+*   **Last loot** shows what your latest kill, chest, node, catch or quest was worth.
+
+![Watch what you own grow](listing/out/overview.png)
 
 Values are estimates, built from vendor prices and the auction prices your price addon has recorded.
 
 ***
 
-![Know what you're worth. Always.](listing/out/networth.png)
+### 4. Where your money comes from, and where it goes
 
-### Your net worth, on one panel
+![Find where your gold leaks](listing/out/spending.png)
 
-*   **Gold, Auction pending and In mail** are added up across every character that can trade with the one you're on (same server and faction).
-*   **To vendor** and **To auction**: using your auction addons, Milk Money tell you what to vendor and what to auction.
-*   **Total** is everything, including items waiting in other characters' bags.
-*   **Today** and **This session** show how your net worth has changed, including loot you haven't sold yet.
+**Spending** is sorted by its cause: repairs, vendor and auction purchases, training, flights, postage and more, with a table of where your money went. Gold moved between your own characters is neither earned nor spent.
 
-### Vendor or auction, decided for you
+![Everything you've done, counted](listing/out/stats.png)
 
-Each stack counts at its auction price or its vendor price, whichever pays more. Grey junk always counts to vendor.
-
-Keep what you use, such as leather for leatherworking. The menu's **Items** page has the same three sections: drag items between them, search by name, and sort by last added, A to Z or value.
+**Stats** shows where your gold came from, charts it over time, and counts what you have looted, quested and gathered.
 
 ***
 
-![Sell smart. Keep what matters.](listing/out/items.png)
-
-***
-
-### Sort first, then sell only what you choose
-
-At a vendor, the auction house, a mailbox, a trade or with your bags open, Milk Money shows a window beside your bags with three sections: **Keep**, **To vendor** and **To auction**. At a vendor and the auction house, the one to act on is framed in gold. Switch off any of these in the settings.
-
-*   **Drag items** between the sections to sort them your way. Milk Money remembers.
-*   **Nothing sells by itself.** At a vendor, click the items you want to sell. Nothing in **Keep** can be selected.
-*   **Click Sell three times** to confirm.
-
-Levelling with **RestedXP**? Items the loaded guide's steps still ask for are held back.
-
-***
+### 5. Farm what actually pays
 
 ![Find your gold mine](listing/out/zones.png)
-
-### Know where your gold comes from
 
 **Zones** shows the coin and loot value of each zone, and what you make there for each hour played.
 
@@ -49,15 +78,11 @@ Levelling with **RestedXP**? Items the loaded guide's steps still ask for are he
 
 **Mobs** shows what each mob, herb or vein is worth, and where you looted it.
 
-***
-
-![Find where your gold leaks](listing/out/spending.png)
-
-### Know where the gold goes
-
-Spending is sorted by its cause: repairs, vendor and auction purchases, training, flights, postage and more, with a table of where your money went. Choose a day, a week, 30 days or all time, for one character or all of them.
-
 ![Farm what actually pays](listing/out/sellers.png)
+
+**Best sellers** shows what you sold, where, what it earned, and how much more the auction house paid than a vendor would have.
+
+For each of these, and for spending, choose a day, a week, 30 days or all time, for one character or all of them.
 
 ***
 

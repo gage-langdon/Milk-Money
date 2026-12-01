@@ -5,8 +5,9 @@
 --
 -- The same three sections make the menu's Items page (ns.NewSortView), where nothing can be selected or sold.
 --
--- Selling is deliberately slow to do. Nothing is ever picked for the player: they click the stacks to sell, which
--- can't be done in Keep, and then click Sell three times. Each stack is looked at again just before it is sold.
+-- Selling is always confirmed. The player clicks the stacks to sell, which can't be done in Keep, or has Sell
+-- all choose those listed under To vendor, where they show as chosen; then a second click sells. Each stack is
+-- looked at again just before it is sold.
 --
 -- A right-click in the window does what it does in the bags, for one stack, and only where that is plain: sells it
 -- to a vendor (never one that is kept), puts it in the bank, on a letter or in a trade. Anywhere else it does
@@ -19,13 +20,14 @@ local C = ui.C
 
 local COL_W, ROW_H, ROWS, GAP = 226, 22, 13, 8
 local WIDTH = 3 * COL_W + 2 * GAP + 24
+local OUTDATED = 3 * 3600  -- a last auction scan older than this is said to be outdated
 local TOOLS_Y = -34         -- the row with the search and the order, under the title
 local HEAD_Y, HEAD_H = -60, 40
 local COL_H = HEAD_H + ROWS * ROW_H + 6
 local HEIGHT = -HEAD_Y + COL_H + 78
 local SELL_GAP = 0.2        -- between one sale and the next, so the server keeps up
-local CLICKS = 3            -- clicks on Sell before anything is sold
-local CLICK_GAP = 0.5       -- a faster click doesn't count: a double or triple click confirms nothing
+local CLICKS = 2            -- clicks on Sell before anything is sold, however fast
+local CLICK_GAP = 0.5       -- between two right-click moves
 local CLICK_FOR = 8         -- seconds after which the count starts again
 local MOST = 12             -- stacks in one sale: the vendor buys back only this many of the last ones
 local RARE = 3
@@ -49,6 +51,7 @@ local openedByItself = false
 local BAG_LOOK = 0.2        -- seconds between looks at whether a bag is open
 local selected = {}         -- bag * 100 + slot -> { itemID, link, count }
 local presses, pressedAt = 0, nil
+local byAll = false         -- the clicks counted began with Sell all
 local selling
 -- A view is one showing of the three sections, in the window or on the menu's page: { lists, query (what its
 -- search box holds, in small letters), columns, rows (how many a column shows), colW, sell (selling is offered),
@@ -184,7 +187,7 @@ function ns.Sections()
                     table.insert(out[where], {
                         key = key, bag = bag, slot = slot, itemID = item.itemID, link = item.link, name = item.name,
                         quality = item.quality, count = item.count, value = value, vendorValue = item.vendor * item.count,
-                        noAuction = item.noAuction, step = step,
+                        noAuction = item.noAuction, soulbound = item.soulbound, step = step,
                         chosen = ns.IsKept(item.itemID) or s.sorted[item.itemID] ~= nil,
                     })
                 end
@@ -251,7 +254,7 @@ end
 -- Choosing what to sell -------------------------------------------------------------------------------
 
 local function resetClicks()
-    presses, pressedAt = 0, nil
+    presses, pressedAt, byAll = 0, nil, false
 end
 
 -- The chosen stacks that are still just as chosen and still allowed to be sold, in their order in the window.
@@ -350,6 +353,8 @@ local function finishSelling()
     end
     if done and done.skipped > done.told then
         local n = done.skipped - done.told  -- left over when the selling stopped early
+        ns.Log("selling", ("%d selected stack%s not sold: the vendor closed or a fight began"):format(n,
+            n == 1 and " was" or "s were"))
         ns.Print(("%d selected stack%s not sold: the vendor closed or a fight began."):format(n,
             n == 1 and " was" or "s were"))
     end
@@ -378,6 +383,7 @@ local function sellNext()
     else
         selling.skipped, selling.told = selling.skipped + 1, selling.told + 1
         ns.Print(("%s was not sold: %s."):format(job.name, why))
+        ns.Log("selling", ("%s was not sold: %s"):format(job.name, why))
     end
     update()
     C_Timer.After(SELL_GAP, sellNext)
@@ -461,6 +467,9 @@ local function bagMove(view, row)
     end
     movedAt = t
     main.hint = problem
+    if problem then
+        ns.Log(atMerchant and "selling" or atMail and "mail" or "trade", problem)
+    end
     resetClicks()
     update()
     ns.QueueRefresh(0.3)
@@ -491,6 +500,7 @@ local function attachAll()
                 over = over + 1
             elseif setDown(row, MAIL_SLOTS, onLetter, ClickSendMailItemButton) then
                 refused = refused + 1
+                ns.Log("mail", row.name .. " can't be mailed")
             else
                 put = put + 1
             end
@@ -527,11 +537,6 @@ local function pressSell()
     if pressedAt and t - pressedAt > CLICK_FOR then
         resetClicks()
     end
-    if pressedAt and t - pressedAt < CLICK_GAP then
-        main.hint = "Too quick: that click didn't count."
-        update()
-        return
-    end
     main.hint = nil
     presses, pressedAt = presses + 1, t
     if presses < CLICKS then
@@ -553,6 +558,36 @@ local function pressSell()
     resetClicks()
     selling = { queue = queue, total = #queue, done = 0, skipped = 0, told = 0, copper = 0 }
     sellNext()
+end
+
+-- Sell all: chooses the stacks listed under To vendor, as many as one sale takes, and counts as the first click.
+-- Clicked again, it is the second. What the search hides is not chosen, and anything chosen before is dropped, so
+-- that what sells is what is seen under To vendor.
+local function sellAll()
+    if selling or not atMerchant or InCombatLockdown() then
+        return
+    end
+    if byAll and presses > 0 then
+        pressSell()
+        return
+    end
+    main.lists = ns.Sections()
+    selected = {}
+    resetClicks()
+    local n = 0
+    for _, row in ipairs(main.lists.vendor) do
+        if n < MOST and row.vendorValue > 0 and matches(main, row) then
+            selected[row.key] = { itemID = row.itemID, link = row.link, count = row.count }
+            n = n + 1
+        end
+    end
+    if n == 0 then
+        update()
+        return
+    end
+    pressSell()
+    byAll = presses > 0
+    update()
 end
 
 -- The window ------------------------------------------------------------------------------------------
@@ -641,10 +676,12 @@ local function rowTip(self)
     end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetHyperlink(row.link or ("item:" .. row.itemID))
-    -- the item's own tooltip says what it is; added to it only what is particular here
-    if row.step then
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Held for your RestedXP guide, step " .. row.step .. ".", 0.95, 0.76, 0.31, true)
+    -- the item's own tooltip says what it is; added to it only what is particular here: the prices and why
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Milk Money", C.gold[1], C.gold[2], C.gold[3])
+    for _, line in ipairs(ns.PriceLines(row)) do
+        local c = line[2] == "used" and C.value or line[2] == "price" and C.sub or C.gold
+        GameTooltip:AddLine(line[1], c[1], c[2], c[3], true)
     end
     GameTooltip:Show()
 end
@@ -744,6 +781,21 @@ local function makeColumn(view, parent, info, x, y)
         end)
         column.attach:SetScript("OnLeave", function() GameTooltip:Hide() end)
         column.attach:Hide()
+    end
+    if view.sell and info.key == "vendor" then
+        column.sellAll = ui.chip(column, "Sell all", 70, 18)
+        column.sellAll:SetPoint("TOPRIGHT", -6, -18)
+        column.sellAll:RegisterForClicks("LeftButtonUp")
+        column.sellAll:SetScript("OnClick", sellAll)
+        column.sellAll:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine("Sell all", 1, 1, 1)
+            GameTooltip:AddLine("The stacks listed here, to this vendor, up to 12 at a time, once confirmed.",
+                nil, nil, nil, true)
+            GameTooltip:Show()
+        end)
+        column.sellAll:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        column.sellAll:Hide()
     end
     column.empty = text(column, 10, C.sub, "CENTER")
     column.empty:SetPoint("TOP", 0, -HEAD_H - 14)
@@ -923,6 +975,32 @@ local function build()
     window.note = text(window, 10, C.sub)
     window.note:SetPoint("BOTTOMLEFT", 12, 48)
     window.note:SetWidth(WIDTH - 24)
+    -- bottom left: the price addon in use, and how long since it last scanned the auction house
+    local scanned = CreateFrame("Frame", nil, window)
+    scanned:SetSize(240, 28)
+    scanned:SetPoint("BOTTOMLEFT", 12, 12)
+    scanned.text = text(scanned, 10, C.sub)
+    scanned.text:SetPoint("LEFT")
+    scanned.old = text(scanned, 10, C.bad)  -- red, after the time
+    scanned.old:SetPoint("LEFT", scanned.text, "RIGHT", 6, 0)
+    scanned.old:SetText("outdated")
+    scanned.old:Hide()
+    scanned.draw = function()
+        local at, source = ns.LastPriceScan()
+        scanned.text:SetText(not source and "No price addon found"
+            or at and (source.label .. " last scanned " .. ns.Ago(math.max(0, time() - at)))
+            or (source.label .. ": last scan time unknown"))
+        scanned.old:SetShown(at ~= nil and time() - at > OUTDATED)
+    end
+    local since = 0
+    scanned:SetScript("OnUpdate", function(_, elapsed)  -- the minutes pass while the window is up
+        since = since + (elapsed or 0)
+        if since >= 10 then
+            since = 0
+            scanned.draw()
+        end
+    end)
+    window.scanned = scanned
     window.sell = ui.chip(window, "", 330, 28)
     window.sell:SetPoint("BOTTOMRIGHT", -12, 12)
     window.sell:RegisterForClicks("LeftButtonUp")
@@ -962,9 +1040,17 @@ local function drawColumn(view, column)
         t:SetShown(here)
     end
     column.sub:SetText(column.section == "keep" and info.sub or (money(total) .. ", " .. info.sub))
+    local button, offered = column.attach or column.sellAll, false
     if column.attach then
-        local offered = onlyMail() and #list > 0
-        column.attach:SetShown(offered)
+        offered = onlyMail() and #list > 0
+    elseif column.sellAll then
+        offered = atMerchant and not (atAuction or atMail or atBank or atTrade or selling) and #list > 0
+        local armed = byAll and presses > 0
+        column.sellAll:SetText(armed and "Confirm" or "Sell all")
+        ui.choose(column.sellAll, armed)
+    end
+    if button then
+        button:SetShown(offered and true or false)
         column.sub:SetWidth(view.colW - (offered and 92 or 18))
         if offered then
             column.sub:SetText(money(total))  -- the button takes the rest of the line
@@ -1012,8 +1098,6 @@ local function drawSell(rows)
         ready = true
         if presses == 0 then
             label = ("Sell %s for %s"):format(count, money(total))
-        elseif presses < CLICKS - 1 then
-            label = ("Click %d more times to sell %s"):format(CLICKS - presses, count)
         else
             label = ("Last click: sell %s for %s"):format(count, money(total))
         end
@@ -1031,9 +1115,6 @@ local function drawSell(rows)
     end
     if #rows >= MOST then
         warnings[#warnings + 1] = ("%d stacks is the most in one sale: the vendor can buy that many back."):format(MOST)
-    end
-    if main.hint and main.hint:find("^Too quick") then
-        table.insert(warnings, 1, main.hint)  -- not to be hidden behind a warning
     end
     if #warnings > 0 then
         window.note:SetText(table.concat(warnings, " "))
@@ -1055,6 +1136,7 @@ update = function()
         drawColumn(main, column)
     end
     drawSell(rows)
+    window.scanned.draw()
 end
 main.redraw = function() update() end
 ns.UpdateSorter = main.redraw
@@ -1302,11 +1384,11 @@ end
 
 local frame = CreateFrame("Frame")
 ns.sorterFrame = frame
-frame:SetScript("OnEvent", function(_, event, ...)
+frame:SetScript("OnEvent", ns.Guard(function(_, event, ...)
     if ns.db then
         events[event](...)
     end
-end)
+end))
 for event in pairs(events) do
     pcall(frame.RegisterEvent, frame, event)
 end

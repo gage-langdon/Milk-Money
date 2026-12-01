@@ -12,7 +12,7 @@ local _, ns = ...
 local ui = ns.ui
 local C = ui.C
 
-local MENU_ROWS, MENU_ROW, MENU_W = 14, 18, 170
+local MENU_ROWS, MENU_ROW, MENU_W, SEARCH_H = 14, 18, 170, 22
 
 -- A filter on numbers is a least value.
 local STEPS = {
@@ -60,9 +60,66 @@ local function drawMenu()
             b.label:SetTextColor(c[1], c[2], c[3])
         end
     end
+    local top = menu.searchable and SEARCH_H or 0
+    for i, b in ipairs(menu.rows) do
+        b:ClearAllPoints()
+        b:SetPoint("TOPLEFT", 4, -4 - top - (i - 1) * MENU_ROW)
+    end
     local shown = math.min(#options, MENU_ROWS)
-    menu.more:SetShown(#options > MENU_ROWS)
-    menu:SetHeight(shown * MENU_ROW + 8 + (#options > MENU_ROWS and 14 or 0))
+    local note = #options == 0 and "No matches" or #options > MENU_ROWS and "Scroll for more" or nil
+    menu.more:SetShown(note ~= nil)
+    menu.more:SetText(note or "")
+    menu:SetHeight(top + shown * MENU_ROW + 8 + (note and 14 or 0))
+end
+
+-- The choices whose names hold what is typed; all of them, "All" too, while nothing is.
+local function narrow(text)
+    local query = (text or ""):lower()
+    if query == "" then
+        menu.options = menu.all
+    else
+        menu.options = {}
+        for _, option in ipairs(menu.all) do
+            if option.value ~= nil and tostring(option.label):lower():find(query, 1, true) then
+                menu.options[#menu.options + 1] = option
+            end
+        end
+    end
+    menu.offset = 0
+    drawMenu()
+end
+
+local function buildSearch()
+    local box = CreateFrame("EditBox", nil, menu)
+    box:SetSize(MENU_W - 8, SEARCH_H - 4)
+    box:SetPoint("TOPLEFT", 4, -4)
+    box:SetAutoFocus(false)
+    box:SetFont(STANDARD_TEXT_FONT, 11, "")
+    box:SetTextInsets(6, 6, 0, 0)
+    box:SetMaxLetters(40)
+    local bg = box:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    ui.fill(bg, C.bg)
+    ui.outline(box)
+    box.hint = ui.fontString(box, 11, C.sub[1], C.sub[2], C.sub[3])
+    box.hint:SetPoint("LEFT", 6, 0)
+    box.hint:SetText("Type to search")
+    box:SetScript("OnTextChanged", function(self)
+        local text = self:GetText() or ""
+        self.hint:SetShown(text == "")
+        narrow(text)
+    end)
+    box:SetScript("OnEnterPressed", function(self)
+        local option, choose = menu.options[1], menu.pick
+        if (self:GetText() or "") ~= "" and option then  -- Enter takes the first match
+            ui.closeMenu()
+            choose(option.value)
+        end
+    end)
+    box:SetScript("OnEscapePressed", function() ui.closeMenu() end)
+    box:SetScript("OnHide", function(self) self:ClearFocus() end)
+    box.menuSearch = true
+    menu.search = box
 end
 
 local function buildMenu()
@@ -106,7 +163,7 @@ local function buildMenu()
     end
     menu.more = ui.fontString(menu, 9, C.sub[1], C.sub[2], C.sub[3])
     menu.more:SetPoint("BOTTOMLEFT", 10, 5)
-    menu.more:SetText("Scroll for more")
+    buildSearch()
     menu:EnableMouseWheel(true)
     menu:SetScript("OnMouseWheel", function(_, delta)
         menu.offset = menu.offset - delta * 3
@@ -177,7 +234,12 @@ function Table:matches(row)
         local column = self.byKey[key]
         local v = valueOf(column, row)
         if column.filter == "values" then
-            if v ~= wanted then
+            if column.any then
+                local set = column.any(row)
+                if not (set and set[wanted]) then
+                    return false
+                end
+            elseif v ~= wanted then
                 return false
             end
         elseif v == nil or v < wanted then
@@ -252,6 +314,9 @@ function Table:options(column)
         end
         for _, row in ipairs(self.rows) do
             add(valueOf(column, row))
+            for v in pairs(column.any and column.any(row) or {}) do
+                add(v)
+            end
         end
         add(self.filters[column.key])  -- the chosen one stays listed even when nothing has it now
         table.sort(list)
@@ -275,13 +340,21 @@ function Table:openMenu(anchor, column)
         return
     end
     menu.owner, menu.offset, menu.chosen = anchor, 0, self.filters[column.key]
-    menu.options = self:options(column)
+    menu.all = self:options(column)
+    menu.options = menu.all
+    menu.searchable = column.filter == "values"
+    menu.search:SetShown(menu.searchable)
+    menu.search:SetText("")
+    menu.search.hint:Show()
     menu.pick = function(value) self:setFilter(column.key, value) end
     menu:ClearAllPoints()
     menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", -4, -2)
     drawMenu()
     menu.catcher:Show()
     menu:Show()
+    if menu.searchable then
+        menu.search:SetFocus()
+    end
 end
 
 -- The headings --------------------------------------------------------------------------------------

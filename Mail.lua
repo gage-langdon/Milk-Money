@@ -378,11 +378,11 @@ local events = {
     BAG_UPDATE_DELAYED = function() ns.CheckTakes() end,
     PLAYER_MONEY = function() ns.CheckTakes() end,
 }
-frame:SetScript("OnEvent", function(_, event)
+frame:SetScript("OnEvent", ns.Guard(function(_, event)
     if ns.charKey then
         events[event]()
     end
-end)
+end))
 for event in pairs(events) do
     pcall(frame.RegisterEvent, frame, event)
 end

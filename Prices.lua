@@ -44,6 +44,27 @@ end
 ns.sources = {
     {
         key = "auctionator", label = "Auctionator", tracksAge = true,
+        -- When it last saved a price, as noted here; before any was noted, when it says its last scan began.
+        lastScan = function()
+            local at = ns.history and tonumber(ns.history.auctionatorAt)
+            if not at and ns.history and next(ns.history.priceTimes or {}) then  -- noted before this was kept apart
+                for _, seen in pairs(ns.history.priceTimes) do
+                    at = math.max(at or 0, seen)
+                end
+                ns.history.auctionatorAt = at
+            end
+            if at then
+                return at
+            end
+            local state = Auctionator.SavedState
+            for _, field in ipairs({ "TimeOfLastBrowseScan", "TimeOfLastReplicateScan", "TimeOfLastGetAllScan" }) do
+                local began = state and tonumber(state[field])
+                if began then
+                    at = math.max(at or 0, began)
+                end
+            end
+            return at
+        end,
         available = function() return Auctionator and Auctionator.API and Auctionator.API.v1 ~= nil end,
         get = function(link)
             local api = Auctionator.API.v1
@@ -77,6 +98,16 @@ ns.sources = {
     },
     {
         key = "auctioneer", label = "Auctioneer",
+        -- when its last scan of the auction house ended, as it keeps count itself
+        lastScan = function()
+            local stats = AucAdvanced.Scan and AucAdvanced.Scan.GetScanStats
+            if not stats then
+                return nil
+            end
+            local ok, found = pcall(stats)
+            local at = ok and type(found) == "table" and found.LastScan
+            return type(at) == "number" and at or nil
+        end,
         available = function() return AucAdvanced and AucAdvanced.API and AucAdvanced.API.GetMarketValue ~= nil end,
         get = function(link)
             return number(pcall(AucAdvanced.API.GetMarketValue, link))
@@ -89,6 +120,17 @@ ns.sources = {
         -- link; Daylight UI falls back to that same plain price when it can't tell which ending a link is, and
         -- that answer is not taken.
         key = "daylight", label = "Daylight UI", tracksAge = true,
+        lastScan = function()
+            local scanned = DaylightUI.AuctionPrices.ScannedAt
+            if type(scanned) ~= "function" then
+                return nil
+            end
+            local ok, at = pcall(scanned)
+            if ok and type(at) == "number" then
+                local now = GetServerTime and GetServerTime() or time()
+                return time() - math.max(0, now - at)  -- by this computer's clock
+            end
+        end,
         available = function()
             local prices = type(DaylightUI) == "table" and DaylightUI.AuctionPrices
             return type(prices) == "table" and type(prices.Item) == "function"
@@ -121,13 +163,45 @@ ns.sources = {
     },
 }
 
--- A source that keeps ages is chosen and installed: the scan reminder has something to go by.
-function ns.AgeSource()
+-- Prices come from one addon: the one chosen in the settings. By default, and when the chosen one isn't there,
+-- the one that saved auction prices most recently. Where none can say when, or two say the same moment, the order
+-- below decides: Daylight UI (there only with its Auction House module on), then Auctioneer, then the others.
+local DEFAULTS = { "daylight", "auctioneer", "auctionator", "tsm" }
+
+local function sourceNamed(key)
     for _, source in ipairs(ns.sources) do
-        if (ns.db.source == "auto" or ns.db.source == source.key) and source.tracksAge and source.available() then
+        if source.key == key then
             return source
         end
     end
+end
+
+function ns.DefaultSource()
+    local best, bestAt
+    for _, key in ipairs(DEFAULTS) do
+        local source = sourceNamed(key)
+        if source.available() then
+            local at = source.lastScan and source.lastScan() or nil
+            if not best or at and (not bestAt or at > bestAt) then
+                best, bestAt = source, at
+            end
+        end
+    end
+    return best
+end
+
+function ns.SourceInUse()
+    local chosen = sourceNamed(ns.db.source)
+    if chosen and chosen.available() then
+        return chosen
+    end
+    return ns.DefaultSource()
+end
+
+-- The addon in use keeps ages: the scan reminder has something to go by.
+function ns.AgeSource()
+    local source = ns.SourceInUse()
+    return source and source.tracksAge and source or nil
 end
 
 local KEPT_FOR = 2 * 86400  -- noted moments are only needed to part sightings of the same day
@@ -151,6 +225,7 @@ function ns.WatchPrices()
         hooksecurefunc(database, "SetPrice", function(_, key)
             if type(key) == "string" and ns.history and ns.history.priceTimes then
                 ns.history.priceTimes[key] = time()
+                ns.history.auctionatorAt = time()
             end
         end)
     end
@@ -169,60 +244,124 @@ function ns.AvailableSources()
     return out
 end
 
--- Every chosen, installed source that has a price for the item: { price, source, age, at, day, order }.
-local function quotes(link, itemID)
-    local out = {}
-    for i, source in ipairs(ns.sources) do
-        if (ns.db.source == "auto" or ns.db.source == source.key) and source.available() then
-            local price, age, at = source.get(link, itemID)
-            if price then
-                age = source.tracksAge and age or nil
-                at = age and at or nil
-                -- the date it was seen on: from the moment where known, else from its age in days
-                local day = age and date("%Y-%m-%d", at or time() - age * 86400)
-                out[#out + 1] = { price = price, source = source, age = age, at = at, day = day, order = i }
-            end
+-- The price of an item by the addon in use, nil when it has none: { price, source, age, at, stale, used }. stale:
+-- older than the player allows, and so not used. at: the moment it was seen, where known.
+function ns.PriceQuote(link, itemID)
+    local source = ns.SourceInUse()
+    if not source then
+        return nil
+    end
+    local price, age, at = source.get(link, itemID)
+    if not price then
+        return nil
+    end
+    age = source.tracksAge and age or nil
+    local limit = ns.db.maxAge
+    local stale = limit > 0 and source.tracksAge and (age == nil or age > limit) or false
+    return { price = price, source = source, age = age, at = age and at or nil, stale = stale, used = not stale }
+end
+
+-- Price per unit, the source it came from, and whether it is older than the player allows.
+function ns.AuctionPrice(link, itemID)
+    local quote = ns.PriceQuote(link, itemID)
+    if quote and quote.used then
+        return quote.price, quote.source, false, quote.age
+    end
+end
+
+function ns.Ago(seconds)
+    local function some(n, unit)
+        return ("%d %s%s ago"):format(n, unit, n == 1 and "" or "s")
+    end
+    if seconds < 60 then
+        return "just now"
+    elseif seconds < 3600 then
+        return math.floor(seconds / 60) .. " min ago"
+    elseif seconds < 86400 then
+        return some(math.floor(seconds / 3600), "hour")
+    end
+    return some(math.floor(seconds / 86400), "day")
+end
+
+local function seen(quote)
+    if quote.at then
+        return ns.Ago(math.max(0, time() - quote.at))
+    elseif quote.age then
+        local days = math.floor(quote.age)
+        return days == 0 and "today" or days == 1 and "1 day ago" or days .. " days ago"
+    end
+    return "age unknown"
+end
+
+-- When the addon in use last scanned (nil when it doesn't tell), and that addon (nil when there is none).
+function ns.LastPriceScan()
+    local source = ns.SourceInUse()
+    return source and source.lastScan and source.lastScan() or nil, source
+end
+
+local function times(n)
+    return ("%g"):format(n)
+end
+
+-- Why a stack is in its section, as lines for its tooltip: each { text, "price" | "used" | "why" }. row: as from
+-- ns.Sections.
+function ns.PriceLines(row)
+    local s, out = ns.db, {}
+    local function add(words, kind)
+        out[#out + 1] = { words, kind or "why" }
+    end
+    local function money(copper)
+        return ns.FormatMoney(copper, ns.MoneyStyle(), false)
+    end
+    local vendor = row.vendorValue or 0
+    local auctionable = s.mode ~= "vendor" and not row.noAuction
+    local quote = auctionable and ns.PriceQuote(row.link, row.itemID) or nil
+    local used = quote and quote.used and quote or nil
+    if quote then
+        add(("%s: %s each, %s%s"):format(quote.source.label, money(quote.price), seen(quote),
+            quote.stale and " (too old)" or ""), used and "used" or "price")
+    end
+    local net = used and math.floor(used.price * row.count * (100 - s.reduction) / 100)
+    if net then
+        add(("This stack at auction, less %s%%: %s"):format(times(s.reduction), money(net)), "price")
+    end
+    add("This stack at a vendor: " .. money(vendor), "price")
+    local each = vendor / math.max(1, row.count)
+    if ns.IsKept(row.itemID) then
+        add("Kept: not counted anywhere.")
+    elseif row.step then
+        add("Held for your RestedXP guide, step " .. row.step .. ".")
+    elseif s.sorted[row.itemID] then
+        add("Here because you put it here.")
+    elseif s.mode == "vendor" then
+        add("Vendor: only vendor prices are in use.")
+    elseif row.noAuction then
+        add("Vendor: it can't be auctioned." .. (row.soulbound and " |cffe0574aSoulbound|r" or ""))
+    elseif row.quality == 0 then
+        add("Vendor: grey junk always is.")
+    elseif not used then
+        if quote then
+            add(("Vendor: the auction price is older than your %s day limit."):format(times(s.maxAge)))
+        else
+            add("Vendor: no auction price was found.")
         end
+    elseif s.maxMultiple > 0 and each > 0 and used.price > each * s.maxMultiple then
+        add(("Vendor: the auction price is over %s times the vendor's."):format(times(s.maxMultiple)))
+    elseif s.mode == "auction" then
+        add("Auction: auction prices are set to come first.")
+    elseif net <= vendor then
+        add("Vendor: it pays at least as much as the auction would.")
+    elseif s.minGain > 0 and vendor > 0 and net - vendor < s.minGain then
+        add(("Vendor: the auction earns %s more, under your minimum of %s."):format(money(net - vendor),
+            money(s.minGain)))
+    else
+        add(("Auction: it earns %s more than a vendor."):format(money(net - vendor)))
     end
     return out
 end
 
--- The most recently seen first: a price with a date before one without, the later date first. On the same date
--- the later moment wins, when both are known; otherwise the list's order stands.
-local function newer(a, b)
-    if (a.day ~= nil) ~= (b.day ~= nil) then
-        return a.day ~= nil
-    end
-    if a.day ~= b.day then
-        return a.day > b.day
-    end
-    if a.at and b.at and a.at ~= b.at then
-        return a.at > b.at
-    end
-    return a.order < b.order
-end
-
--- Price per unit, the source it came from, and whether it is older than the player allows. Automatic takes the
--- price that was updated last, of all the installed addons.
-function ns.AuctionPrice(link, itemID)
-    local list = quotes(link, itemID)
-    table.sort(list, newer)
-    local limit = ns.db.maxAge
-    for _, quote in ipairs(list) do
-        local stale = limit > 0 and quote.source.tracksAge and (quote.age == nil or quote.age > limit)
-        if not stale then
-            return quote.price, quote.source, false, quote.age
-        end
-    end
-end
-
--- How many days ago the newest dated price of an item was seen, nil when no source has a date for it.
+-- How many days ago the item's price was seen, nil when the addon in use has no date for it.
 function ns.ItemAge(link, itemID)
-    local best
-    for _, quote in ipairs(quotes(link, itemID)) do
-        if quote.age and (not best or quote.age < best) then
-            best = quote.age
-        end
-    end
-    return best
+    local quote = ns.PriceQuote(link, itemID)
+    return quote and quote.age or nil
 end

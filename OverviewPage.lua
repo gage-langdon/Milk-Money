@@ -75,8 +75,20 @@ function ns.OverviewData(o, now)
     local from = first and (o.seconds and math.max(first, now - o.seconds) or first)
     local points = from and ns.Series(lists, o.seconds, now, math.max(2, math.floor((now - from) / d.step) + 1)) or {}
     d.line = points
+    -- what was kept or counted again in that time, by the point of the line where it first shows
+    d.marks = {}
     if #points > 1 then
-        d.worthChange = points[#points][3] - points[1][3]
+        local i = 2
+        for _, change in ipairs(ns.ValueChanges(lists, points[1][1], points[#points][1])) do
+            while i < #points and points[i][1] < change.t do
+                i = i + 1
+            end
+            d.marks[i] = d.marks[i] or {}
+            table.insert(d.marks[i], change)
+        end
+    end
+    if #points > 1 then
+        d.worthChange = points[#points][3] - points[1][3] - ns.RestatedLists(lists, points[1][1])
         d.spark = {}
         for _, p in ipairs(points) do
             d.spark[#d.spark + 1] = p[3]
@@ -438,6 +450,7 @@ local PART_LABELS = { { "gold", "Gold" }, { "vendor", "To vendor" }, { "auction"
 local function hideLine()
     for _, line in ipairs(chart.lines) do line:Hide() end
     for _, label in ipairs(chart.dates) do label:Hide() end
+    for _, mark in ipairs(chart.marks or {}) do mark:Hide() end
     chart.hair:Hide()
     chart.dot:Hide()
     chart.points = nil
@@ -482,6 +495,16 @@ function hoverLine(self)
     -- what it was made of, where the samples know it
     for _, part in ipairs(p.parts and PART_LABELS or {}) do
         GameTooltip:AddDoubleLine("    " .. part[2], money(p.parts[part[1]]), 0.75, 0.75, 0.72, 0.9, 0.9, 0.88)
+    end
+    local changes = data.marks[i] or {}
+    for n = 1, math.min(#changes, 4) do
+        local change = changes[n]
+        GameTooltip:AddLine(("%s x%d %s: %s %s, not a %s"):format(tostring(change.name or "An item"), change.n,
+            change.sign < 0 and "left out" or "counted again", money(change.copper),
+            change.sign < 0 and "removed" or "added", change.sign < 0 and "loss" or "gain"), 0.55, 0.75, 1, true)
+    end
+    if #changes > 4 then
+        GameTooltip:AddLine(("and %d more, all on the Logs page"):format(#changes - 4), 0.55, 0.75, 1)
     end
     GameTooltip:Show()
 end
@@ -539,6 +562,27 @@ local function drawWorthLine()
     end
     for i = #points, #chart.lines do
         chart.lines[i]:Hide()
+    end
+    -- a blue square where something was kept or counted again
+    chart.marks = chart.marks or {}
+    local used = 0
+    for i = 2, #points do
+        if data.marks[i] then
+            used = used + 1
+            local mark = chart.marks[used]
+            if not mark then
+                mark = chart.plot:CreateTexture(nil, "OVERLAY")
+                mark:SetSize(7, 7)
+                ui.fill(mark, C.blue)
+                chart.marks[used] = mark
+            end
+            mark:ClearAllPoints()
+            mark:SetPoint("CENTER", chart.plot, "BOTTOMLEFT", pointX(i, #points), chart.yOf(points[i][3]))
+            mark:Show()
+        end
+    end
+    for i = used + 1, #chart.marks do
+        chart.marks[i]:Hide()
     end
     -- four dates along the bottom
     local span = points[#points][1] - points[1][1]

@@ -9,6 +9,7 @@ local TITLE_H, NAV_W, HEAD_H = 28, 150, 52
 local VIEW_H = HEIGHT - TITLE_H - HEAD_H - 2
 -- Older pages are laid out for a 740 x 460 frame whose first 64 pixels used to sit under the tabs.
 local PAGE_W, PAGE_H, OLD_TOP = 740, 460, 64
+local FOOT = 40                                      -- the foot of the menu, for the Support button
 local PAGE_LEFT = 16
 local CONTENT_W = WIDTH - NAV_W - PAGE_LEFT - 24     -- what a page of the new kind may use
 
@@ -380,7 +381,9 @@ local characterRows, characterOffset, characters = {}, 0, {}
 local characterTotal, panelBox
 local characterTable, characterClear, characterNote
 local characterHeaders = {}
-local CHARACTER_NOTE = "Only characters of one server and faction are added up. They appear after you play them once."
+local CHARACTER_NOTE = "Characters appear here after you play them once."
+local GROUP_NOTE = "Only characters of this server and faction are added up."
+local groupName, groupSwitch
 
 local function characterColumns()
     for _, column in ipairs(CHARACTER_COLUMNS) do
@@ -426,14 +429,30 @@ local function drawCharacters()
         characterTotal[c]:SetText(column.field == "name" and ("Total of %d ticked"):format(count) or short(value))
     end
     panelBox:SetChecked(ns.char.panelAll)
+    groupName:SetText(ns.ViewedGroup() or "Unknown server")
+    groupSwitch:SetShown(#ns.Groups() > 1)
 end
 
 local function buildCharactersPage(parent)
     local page = CreateFrame("Frame", nil, parent)
     page:SetAllPoints()
+    groupName = fontString(page, 14, C.gold[1], C.gold[2], C.gold[3])
+    groupName:SetPoint("TOPLEFT", 14, -64)
+    local groupNote = fontString(page, 11, C.sub[1], C.sub[2], C.sub[3])
+    groupNote:SetPoint("TOPLEFT", 14, -82)
+    groupNote:SetText(GROUP_NOTE)
+    groupSwitch = chip(page, "Switch server", 94, 20)
+    groupSwitch:SetPoint("LEFT", groupName, "RIGHT", 12, 0)
+    tip(groupSwitch, "Switch server", "The next server and faction you have characters on.")
+    groupSwitch:SetScript("OnClick", function()
+        ns.PickNextGroup()
+        chart().all = true
+        offset, characterOffset = 0, 0
+        refresh()
+    end)
     panelBox = CreateFrame("CheckButton", nil, page, "UICheckButtonTemplate")
     panelBox:SetSize(22, 22)
-    panelBox:SetPoint("TOPLEFT", 14, -64)
+    panelBox:SetPoint("TOPLEFT", 14, -102)
     local caption = fontString(page, 12)
     caption:SetPoint("LEFT", panelBox, "RIGHT", 4, 0)
     caption:SetText("Show every ticked character's items to vendor and auction on this character's panel")
@@ -445,13 +464,13 @@ local function buildCharactersPage(parent)
         search = function(char) return char.name end,
         changed = function() characterOffset = 0 refresh() end })
     local box = characterTable:searchBox(page, 100)
-    box:SetPoint("TOPLEFT", 564, -64)
+    box:SetPoint("TOPLEFT", 564, -102)
     characterClear = characterTable:clearButton(page, 56)
-    characterClear:SetPoint("TOPLEFT", 670, -64)
+    characterClear:SetPoint("TOPLEFT", 670, -102)
     for i, column in ipairs(CHARACTER_COLUMNS) do
         local b = CreateFrame("Button", nil, page)
         b:SetSize(column.width, 18)
-        b:SetPoint("TOPLEFT", column.x, -94)
+        b:SetPoint("TOPLEFT", column.x, -132)
         b.label = fontString(b, 11, 0.76, 0.76, 0.72)
         b.label:SetPoint(column.left and "LEFT" or "RIGHT")
         b.label:SetText(column.label)
@@ -461,7 +480,7 @@ local function buildCharactersPage(parent)
     for i = 1, CHARACTER_ROWS do
         local f = CreateFrame("Frame", nil, page)
         f:SetSize(PAGE_W - 20, 22)
-        f:SetPoint("TOPLEFT", 10, -112 - (i - 1) * 22)
+        f:SetPoint("TOPLEFT", 10, -150 - (i - 1) * 22)
         f:EnableMouse(true)
         f.box = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
         f.box:SetSize(22, 22)
@@ -497,7 +516,7 @@ local function buildCharactersPage(parent)
         local text = fontString(page, 12, 1, 0.82, 0)
         text:SetWidth(column.width)
         text:SetJustifyH(column.left and "LEFT" or "RIGHT")
-        text:SetPoint("TOPLEFT", column.x, -112 - CHARACTER_ROWS * 22 - 8)
+        text:SetPoint("TOPLEFT", column.x, -150 - CHARACTER_ROWS * 22 - 4)
         characterTotal[c] = text
     end
     local note = fontString(page, 11, 0.76, 0.76, 0.72)
@@ -593,6 +612,82 @@ local function navButton(parent, page, y)
     return b
 end
 
+local DISCORD = "https://discord.gg/nvr6Dak3wg"
+local BLURPLE = { 0.345, 0.396, 0.949 }  -- Discord's own purple, #5865F2
+
+local COPY = "Ctrl+C to copy, then paste into your browser"
+
+-- The game lets no addon open a web page, so the address is put in a box, selected, ready to be copied.
+local function linkBox(parent, width)
+    local box = CreateFrame("EditBox", nil, parent)
+    box:SetSize(width, 20)
+    box:SetAutoFocus(false)
+    box:SetFont(STANDARD_TEXT_FONT, 11, "")
+    box:SetTextInsets(7, 7, 0, 0)
+    local boxBg = box:CreateTexture(nil, "BACKGROUND")
+    boxBg:SetAllPoints()
+    fill(boxBg, C.head)
+    outline(box)
+    local function select()
+        box:SetText(DISCORD)
+        box:SetFocus()
+        box:HighlightText()
+    end
+    box:SetText(DISCORD)
+    box:SetScript("OnTextChanged", function(_, typed) if typed then select() end end)  -- the address stays whole
+    box:SetScript("OnMouseUp", select)
+    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnHide", function(self) self:ClearFocus() end)  -- a box out of sight must not take the keys
+    box.select = select
+    return box
+end
+
+-- Support: reached from the foot of the menu, not from its list of pages ------------------------------------------
+
+local supportLink
+
+ns.AddPage({ key = "support", label = "Support", order = 99, foot = true, noRange = true,
+    sub = "Bugs, requests and ideas.", height = 120, draw = function() end,
+    build = function(parent)
+        local page = CreateFrame("Frame", nil, parent)
+        page:SetAllPoints()
+        local function line(size, c, y, words)
+            local text = fontString(page, size, c[1], c[2], c[3])
+            text:SetPoint("TOPLEFT", 0, y)
+            text:SetText(words)
+        end
+        line(15, C.gold, -8, "Join the Milk Money Discord")
+        line(12, C.text, -36, "Found a bug? Want something changed, or have an idea? Come and tell us there.")
+        supportLink = linkBox(page, 300)
+        supportLink:SetPoint("TOPLEFT", 0, -62)
+        line(10.5, C.sub, -90, COPY)
+        return page
+    end })
+
+local function discordBox(parent)
+    local card = CreateFrame("Frame", "MilkMoneyDiscord", parent)
+    card:SetSize(260, 56)
+    card:SetFrameStrata("DIALOG")
+    card:EnableMouse(true)  -- a click on the card must not reach the page behind it
+    local bg = card:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    fill(bg, C.bg)
+    outline(card, BLURPLE)
+    local label = fontString(card, 10.5, C.sub[1], C.sub[2], C.sub[3])
+    label:SetPoint("TOPLEFT", 10, -8)
+    label:SetText(COPY)
+    local close = CreateFrame("Button", nil, card, "UIPanelCloseButton")
+    close:SetSize(18, 18)
+    close:SetPoint("TOPRIGHT", 0, 0)
+    local box = linkBox(card, 240)
+    box:SetPoint("BOTTOMLEFT", 10, 8)
+    box:SetScript("OnEscapePressed", function() card:Hide() end)
+    card.box = box
+    card.select = box.select
+    card:Hide()
+    return card
+end
+
 local function build()
     window = CreateFrame("Frame", "MilkMoneyWindow", UIParent)
     window:SetSize(WIDTH, HEIGHT)
@@ -611,7 +706,10 @@ local function build()
     window:Hide()
     table.insert(UISpecialFrames, "MilkMoneyWindow")  -- Escape closes it
     ns.ui.root = window
-    window:SetScript("OnHide", function() ns.ui.closeMenu() end)
+    window:SetScript("OnHide", function()
+        ns.ui.closeMenu()
+        if MilkMoneyDiscord then MilkMoneyDiscord:Hide() end  -- not still there at the next opening
+    end)
 
     -- Title bar: the coin, the name, settings and close.
     local bar = window:CreateTexture(nil, "BACKGROUND", nil, 1)
@@ -641,8 +739,19 @@ local function build()
     local news = chip(window, "What's new", 78, 18)
     news:SetPoint("TOPRIGHT", -104, -5)
     news:SetScript("OnClick", function() ns.ShowNews("news") end)
+    local discord = chip(window, "Discord", 62, 18)
+    discord:SetPoint("TOPRIGHT", -186, -5)
+    fill(discord.bg, BLURPLE)
+    discord.label:SetTextColor(1, 1, 1)
+    local card = discordBox(window)
+    card:SetPoint("TOPRIGHT", discord, "BOTTOMRIGHT", 0, -6)
+    discord:SetScript("OnClick", function()
+        ns.ui.closeMenu()
+        card:SetShown(not card:IsShown())
+        if card:IsShown() then card.select() end
+    end)
 
-    -- The nav: the pages, then who is shown at the bottom.
+    -- The nav: who is shown, the pages, and Support at the bottom.
     local side = CreateFrame("Frame", nil, window)
     side:SetPoint("TOPLEFT", 1, -TITLE_H - 1)
     side:SetPoint("BOTTOMLEFT", 1, 1)
@@ -655,58 +764,46 @@ local function build()
     sideLine:SetPoint("BOTTOMLEFT", NAV_W, 1)
     sideLine:SetWidth(1)
     fill(sideLine, C.edge)
-    local menu = fontString(side, 9, C.sub[1], C.sub[2], C.sub[3])
-    menu:SetPoint("TOPLEFT", 14, -12)
-    menu:SetText("MENU")
-    local y = -28
-    for i, page in ipairs(ns.pages) do
-        if page.gap and i > 1 then
-            local sep = side:CreateTexture(nil, "BORDER")
-            sep:SetPoint("TOPLEFT", 14, y - 6)
-            sep:SetPoint("TOPRIGHT", -14, y - 6)
-            sep:SetHeight(1)
-            fill(sep, C.edge)
-            y = y - 13
-        end
-        navButton(side, page, y)
-        y = y - 28
-    end
-    local scopeLine = side:CreateTexture(nil, "BORDER")
-    scopeLine:SetPoint("BOTTOMLEFT", 0, 76)
-    scopeLine:SetPoint("BOTTOMRIGHT", 0, 76)
-    scopeLine:SetHeight(1)
-    fill(scopeLine, C.edge)
-    local showing = fontString(side, 9, C.sub[1], C.sub[2], C.sub[3])
-    showing:SetPoint("BOTTOMLEFT", 12, 62)
-    showing:SetText("SHOWING")
-    buttonRow(side, 12, -(HEIGHT - TITLE_H - 2 - 56),
-        { { key = false, label = "This character", width = 82 }, { key = true, label = "All", width = 38 } },
+    -- whose figures are shown, then the pages
+    buttonRow(side, 12, -10,
+        { { key = false, label = "This character", width = 84 }, { key = true, label = "All", width = 38 } },
         function() return chart().all end, function(v) chart().all = v offset = 0 end)
-    -- The group the totals are for. Clicking shows the next one, if there are several.
-    local groupButton = CreateFrame("Button", nil, side)
-    groupButton:SetSize(NAV_W - 24, 18)
-    groupButton:SetPoint("BOTTOMLEFT", 12, 10)
-    local groupText = fontString(groupButton, 11, C.text[1], C.text[2], C.text[3])
-    groupText:SetPoint("LEFT")
-    groupButton:SetFontString(groupText)
-    local groupCount = fontString(side, 9, C.sub[1], C.sub[2], C.sub[3])
-    groupCount:SetPoint("BOTTOMRIGHT", -12, 14)
-    groupButton:SetScript("OnClick", function()
-        ns.PickNextGroup()
-        chart().all = true
-        offset, characterOffset = 0, 0
-        refresh()
-    end)
-    tip(groupButton, "Server and faction", "Only characters that can share gold and items are added up. Click for the next group.")
-    table.insert(refreshers, function()
-        local group = ns.ViewedGroup()
-        groupButton:SetText(group or "Unknown server")
-        local n = 0
-        for _, char in ipairs(group and ns.CharacterList(group) or {}) do
-            if char.included then n = n + 1 end
+    local topLine = side:CreateTexture(nil, "BORDER")
+    topLine:SetPoint("TOPLEFT", 0, -41)
+    topLine:SetPoint("TOPRIGHT", 0, -41)
+    topLine:SetHeight(1)
+    fill(topLine, C.edge)
+    local y = -48
+    for i, page in ipairs(ns.pages) do
+        if not page.foot then
+            if page.gap and i > 1 then
+                local sep = side:CreateTexture(nil, "BORDER")
+                sep:SetPoint("TOPLEFT", 14, y - 6)
+                sep:SetPoint("TOPRIGHT", -14, y - 6)
+                sep:SetHeight(1)
+                fill(sep, C.edge)
+                y = y - 13
+            end
+            navButton(side, page, y)
+            y = y - 28
         end
-        groupCount:SetText(n == 1 and "1 character" or n .. " characters")
+    end
+    local supportLine = side:CreateTexture(nil, "BORDER")
+    supportLine:SetPoint("BOTTOMLEFT", 0, FOOT)
+    supportLine:SetPoint("BOTTOMRIGHT", 0, FOOT)
+    supportLine:SetHeight(1)
+    fill(supportLine, C.edge)
+    local support = chip(side, "Support", NAV_W - 24, 22)
+    support:SetPoint("BOTTOMLEFT", 12, 9)
+    tip(support, "Support", "Bugs, requests and ideas.")
+    support:SetScript("OnClick", function()
+        ns.ui.closeMenu()
+        chart().tab = "support"
+        ns.ScrollWindow(0)
+        refresh()
+        supportLink.select()
     end)
+    table.insert(refreshers, function() choose(support, chart().tab == "support") end)
 
     -- The header: the page's name and what it shows, the time range on the right.
     local head = CreateFrame("Frame", nil, window)

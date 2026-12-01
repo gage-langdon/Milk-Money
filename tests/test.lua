@@ -1,6 +1,6 @@
 -- Loads the addon against a small imitation of the game and checks it. Run from the addon folder.
 
-local FILES = { "Core", "Categories", "Prices", "Value", "Scan", "Pending", "Guide", "Identity", "History", "Characters", "Mail", "Sales", "Ledger", "Farm", "LootLog", "Toast", "Alerts", "Display", "Window", "Tables", "Sorter", "OverviewPage", "SpendingPage", "FarmPage", "ItemsPage", "LootPage", "StatsPage", "News", "Buttons", "Options", "Slash", "Public" }
+local FILES = { "Log", "Core", "Categories", "Prices", "Value", "Scan", "Pending", "Guide", "Identity", "History", "Characters", "Mail", "Sales", "Ledger", "Farm", "LootLog", "Toast", "Alerts", "Display", "Window", "Tables", "Sorter", "OverviewPage", "SpendingPage", "FarmPage", "ItemsPage", "LootPage", "StatsPage", "LogsPage", "News", "Buttons", "Options", "Slash", "Public" }
 
 -- The imitation ---------------------------------------------------------------------------------
 
@@ -229,7 +229,7 @@ local function load(saved, char, history)
     local fire = ns.eventFrame.scripts.OnEvent
     function ns.fire(event, ...)
         if ns.eventFrame.events[event] then fire(ns.eventFrame, event, ...) end
-        for _, f in ipairs({ ns.pendingFrame, ns.salesFrame, ns.mailFrame, ns.ledgerFrame, ns.farmFrame, ns.sorterFrame, ns.alertsFrame }) do
+        for _, f in ipairs({ ns.pendingFrame, ns.salesFrame, ns.mailFrame, ns.ledgerFrame, ns.farmFrame, ns.sorterFrame, ns.logFrame }) do
             if f.events[event] then f.scripts.OnEvent(f, event, ...) end
         end
     end
@@ -532,7 +532,7 @@ test("bag events are combined", function()
     eq(#timers, 1)
 end)
 
-test("price sources", function()
+test("price sources: one addon at a time", function()
     world() haul()
     auctionator({ [2318] = "error" })
     TSM_API = { ToItemString = function() return "i:1" end, GetCustomPriceValue = function(source, item)
@@ -541,17 +541,27 @@ test("price sources", function()
     end }
     AucAdvanced = { API = { GetMarketValue = function() return 90 end } }
     local ns = load()
-    eq(ns.AuctionPrice(link(2318), 2318), 70)      -- Auctionator failed, TSM is next
+    eq(ns.SourceInUse().key, "auctioneer")                  -- the default without Daylight UI, none telling of a scan
+    ns.db.source = "auctionator"
+    eq(ns.AuctionPrice(link(2318), 2318), nil)              -- it fails: no other addon is asked instead
+    ns.db.source = "tsm"
+    eq(ns.AuctionPrice(link(2318), 2318), 70)
     ns.db.tsmPrice = "DBMinBuyout"
     eq(ns.AuctionPrice(link(2318), 2318), 10)
     ns.db.source = "auctioneer"
     eq(ns.AuctionPrice(link(2318), 2318), 90)
-    ns.db.source = "auctionator"
-    eq(ns.AuctionPrice(link(2318), 2318), nil)
     AucAdvanced.API.GetMarketValue = function() return 0 / 0 end
-    ns.db.source = "auctioneer"
     eq(ns.AuctionPrice(link(2318), 2318), nil)
     eq(#ns.AvailableSources(), 3)
+    -- the chosen one is gone: the default again
+    TSM_API = nil
+    ns.db.source = "tsm"
+    eq(ns.SourceInUse().key, "auctioneer")
+    AucAdvanced = nil
+    eq(ns.SourceInUse().key, "auctionator")
+    Auctionator = nil
+    eq(ns.SourceInUse(), nil)
+    eq(ns.AuctionPrice(link(2318), 2318), nil)
 end)
 
 -- Daylight UI's published prices: per item id, with the server time each was seen
@@ -610,10 +620,13 @@ test("an item with a random ending is priced as that ending, never as the cheape
     eq(asked[1], tiger)
     paired = false                                          -- it can't tell which ending: no price of ours
     eq(ns.AuctionPrice(tiger, 15260), nil)
-    -- so another addon's price for that ending counts, though it is older
+    -- another addon's price for that ending counts only once that addon is the one in use
     auctionator({ [15260] = 21547 }, { [15260] = 2 })
+    eq(ns.AuctionPrice(tiger, 15260), nil)
+    ns.db.source = "auctionator"
     price, source = ns.AuctionPrice(tiger, 15260)
     eq(price, 21547) eq(source.key, "auctionator")
+    ns.db.source = "auto"
     -- the plain hammer is asked for by id, as before
     Auctionator = nil
     asked = {}
@@ -622,83 +635,95 @@ test("an item with a random ending is priced as that ending, never as the cheape
     clock = nil
 end)
 
-test("of two scans on one day the later one wins, whichever addon made it", function()
+test("Daylight UI is the default when it is on, however old its price; the setting says otherwise", function()
+    world() haul()
+    clock = 1000000
+    daylight({ [2318] = 55 }, { [2318] = clock - 5 * 86400 })
+    auctionator({ [2318] = 40, [2447] = 60 }, { [2318] = 0, [2447] = 0 })
+    local ns = load()
+    eq(ns.db.source, "auto")
+    local price, source = ns.AuctionPrice(link(2318), 2318)
+    eq(price, 55) eq(source.key, "daylight")                -- Auctionator's is newer: it is not the one in use
+    eq(ns.AuctionPrice(link(2447), 2447), nil)              -- nor does it fill in what Daylight UI hasn't seen
+    ns.db.maxAge = 2
+    eq(ns.AuctionPrice(link(2318), 2318), nil)              -- too old, and no other is asked instead
+    ns.db.maxAge = 0
+    ns.db.source = "auctionator"
+    eq(ns.AuctionPrice(link(2318), 2318), 40)
+    eq(ns.AgeSource().key, "auctionator")
+    ns.db.source = "auto"
+    eq(ns.AgeSource().key, "daylight")
+    DaylightUI.AuctionPrices = nil                          -- its Auction House module is off
+    eq(ns.SourceInUse().key, "auctionator")
+    eq(ns.AuctionPrice(link(2318), 2318), 40)
+    ns.db.source = "auctioneer"                             -- chosen, not installed: the default
+    eq(ns.SourceInUse().key, "auctionator")
+    AucAdvanced = { API = { GetMarketValue = function() return 90 end } }
+    eq(ns.AuctionPrice(link(2318), 2318), 90)
+    eq(ns.AgeSource(), nil)                                 -- Auctioneer keeps no ages
+    clock = nil
+end)
+
+test("by default the addon that saved prices most recently is the one in use", function()
+    world() haul()
+    clock = 1000000
+    daylight({ [2318] = 55 }, { [2318] = clock - 3600 })
+    auctionator({ [2318] = 40 }, { [2318] = 0 })
+    local ns = load()
+    local scanned                                           -- when Daylight UI says it last scanned
+    DaylightUI.AuctionPrices.ScannedAt = function() return scanned end
+    GetServerTime = function() return clock + 500 end       -- the server's clock is not the computer's
+    local function using()
+        local price, source = ns.AuctionPrice(link(2318), 2318)
+        eq(source, ns.SourceInUse())
+        return source.key .. " " .. price
+    end
+    ns.history.auctionatorAt, ns.history.priceTimes, Auctionator.SavedState = nil, {}, nil
+    eq(using(), "daylight 55")                              -- neither can say: the order decides
+    ns.history.auctionatorAt = clock - 600
+    eq(using(), "auctionator 40")                           -- only one can say
+    scanned = clock + 500 - 700
+    eq(using(), "auctionator 40")                           -- the later of the two
+    scanned = clock + 500 - 500
+    eq(using(), "daylight 55")
+    scanned = clock + 500 - 600
+    eq(using(), "daylight 55")                              -- the same moment: the order decides
+    ns.history.auctionatorAt = clock - 10
+    eq(using(), "auctionator 40")
+    ns.db.source = "daylight"                               -- a choice is kept, whoever scans
+    eq(using(), "daylight 55")
+    ns.db.source = "auto"
+    -- Auctionator's own record of when a scan began counts only until a saved price has been noted
+    Auctionator.SavedState = { TimeOfLastBrowseScan = clock - 4 * 86400 }
+    scanned = clock + 500 - 86400
+    eq(using(), "auctionator 40")
+    ns.history.auctionatorAt = nil
+    eq(using(), "daylight 55")
+    -- moments noted before the latest was kept apart are gone through once
+    ns.history.priceTimes = { a = clock - 50, b = clock - 20 }
+    eq(using(), "auctionator 40")
+    eq(ns.history.auctionatorAt, clock - 20)
+    GetServerTime, clock = nil, nil
+end)
+
+test("the moment Auctionator saves a price is noted", function()
     world() haul()
     clock = 100 * 86400 + 20 * 3600
     local lows = {}
-    local function install()
-        auctionator({ [2318] = 40 }, { [2318] = 0 })
-        Auctionator.Database = { SetPrice = function(_, key, price) lows[key] = price end,
-            GetPrice = function(_, key) return lows[key] end }
-        Auctionator.Utilities = { DBKeyFromLink = function(l, back) back({ l:match("item:(%d+)") }) end }
-    end
-    daylight({ [2318] = 55 }, { [2318] = clock - 3600 })
-    install()
+    auctionator({ [2318] = 40 }, { [2318] = 0 })
+    Auctionator.Database = { SetPrice = function(_, key, price) lows[key] = price end,
+        GetPrice = function(_, key) return lows[key] end }
+    Auctionator.Utilities = { DBKeyFromLink = function(l, back) back({ l:match("item:(%d+)") }) end }
     local ns = load()
-    local function from()
-        local price, source = ns.AuctionPrice(link(2318), 2318)
-        return source.key .. " " .. price
-    end
-    lows["2318"] = 40
-    eq(from(), "auctionator 40")                            -- saved before it was watched: the list's order
-    Auctionator.Database:SetPrice("2318", 40)               -- scanned now: after Daylight UI's, an hour ago
-    eq(lows["2318"], 40)
-    eq(from(), "auctionator 40")
-    clock = clock + 1800                                    -- then Daylight UI scans
-    local seen = clock - 60
-    DaylightUI.AuctionPrices.Item = function() return 55, seen end
-    eq(from(), "daylight 55")
-    clock = clock + 1800                                    -- and Auctionator again
     Auctionator.Database:SetPrice("2318", 40)
-    eq(from(), "auctionator 40")
+    eq(lows["2318"], 40)
+    clock = clock + 600
+    eq(ns.PriceQuote(link(2318), 2318).at, clock - 600)
+    local at, source = ns.LastPriceScan()
+    eq(at, clock - 600) eq(source.key, "auctionator")
     -- the moments are kept over a reload, for two days
     local saved = ns.LoadPriceTimes({ ["2318"] = clock - 100, old = clock - 3 * 86400, bad = "x" })
     eq(saved["2318"], clock - 100) eq(saved.old, nil) eq(saved.bad, nil)
-    -- an earlier date never beats a later one, whatever moment was noted
-    auctionator({ [2318] = 40 }, { [2318] = 2 })
-    eq(from(), "daylight 55")
-    clock = nil
-end)
-
-test("automatic takes the most recently updated price", function()
-    world() haul()
-    clock = 1000000
-    daylight({ [2318] = 55, [2447] = 66 }, { [2318] = clock - 86400, [2447] = clock - 5 * 86400 })
-    auctionator({ [2318] = 40, [2447] = 60 }, { [2318] = 3, [2447] = 2 })
-    AucAdvanced = { API = { GetMarketValue = function() return 90 end } }
-    local ns = load()
-    local price, source = ns.AuctionPrice(link(2318), 2318)
-    eq(price, 55) eq(source.key, "daylight")              -- a day old beats three days
-    price, source = ns.AuctionPrice(link(2447), 2447)
-    eq(price, 60) eq(source.key, "auctionator")           -- two days beats five
-    eq(ns.ItemAge(link(2447), 2447), 2)
-    DaylightUI.AuctionPrices.Item = function() return 55, clock - 3 * 3600 end
-    eq(ns.AuctionPrice(link(2447), 2447), 55)             -- three hours beats two days
-    auctionator({ [2447] = 60 }, { [2447] = 0 })
-    eq(ns.AuctionPrice(link(2447), 2447), 60)             -- both today: the list's order
-    auctionator({})                                       -- no dated price left but Daylight UI's
-    eq(ns.AuctionPrice(link(2447), 2447), 55)
-    DaylightUI.AuctionPrices.Item = function() return 55 end
-    eq(ns.AuctionPrice(link(2447), 2447), 90)             -- no dates at all: the list's order
-    eq(ns.ItemAge(link(2447), 2447), nil)
-    clock = nil
-end)
-
-test("automatic skips a price older than allowed, a chosen source is the only one", function()
-    world() haul()
-    clock = 1000000
-    daylight({ [2318] = 55 }, { [2318] = clock - 10 * 86400 })
-    AucAdvanced = { API = { GetMarketValue = function() return 90 end } }
-    local ns = load()
-    eq(ns.AuctionPrice(link(2318), 2318), 55)             -- dated beats undated
-    ns.db.maxAge = 7
-    eq(ns.AuctionPrice(link(2318), 2318), 90)             -- too old: the undated one instead
-    ns.db.maxAge = 0
-    ns.db.source = "auctioneer"
-    eq(ns.AuctionPrice(link(2318), 2318), 90)
-    eq(ns.AgeSource(), nil)                               -- Auctioneer keeps no ages
-    ns.db.source = "daylight"
-    eq(ns.AgeSource().key, "daylight")
     clock = nil
 end)
 
@@ -1731,18 +1756,32 @@ test("the characters page", function()
     assert(has("Total of 3 ticked")) assert(has("16g 55s"))
     eq(ns.IsIncluded("Player-1-BANK", HORDE), true)
     for _, row in ipairs(rows) do row.scripts.OnEnter(row) row.scripts.OnLeave(row) end
-    local group
-    for _, f in ipairs(frames) do if f.kind == "Button" and f.text == HORDE then group = f end end
-    group.scripts.OnClick(group)                            -- on to the next group
-    eq(group.text, "US PvP Horde")
+    local switch
+    for _, f in ipairs(frames) do if f.kind == "Button" and f.text == "Switch server" then switch = f end end
+    eq(switch.shown, true)
+    local function named(group)
+        for _, f in ipairs(frames) do if f.kind == "FontString" and f.text == group then return true end end
+        return false
+    end
+    assert(named(HORDE))                                    -- the page says whose characters these are
+    assert(has("Only characters of this server and faction are added up."))
+    assert(not has("MENU")) assert(not has("SHOWING"))
+    for _, f in ipairs(frames) do                           -- and the menu no longer does
+        assert(not (f.kind == "Button" and f.text == HORDE))
+        if f.kind == "Button" and f.text == "This character" and f.point[1] == "TOPLEFT" then
+            eq(f.point[3], -10)
+        end
+    end
+    switch.scripts.OnClick(switch)                          -- on to the next group
+    assert(named("US PvP Horde")) assert(not named(HORDE))
     eq(#rows_(), 1) eq(rows_()[1].char.name, "Pvp")
     eq(ns.db.chart.all, true)
     ns.char.panelAll = true
     eq(shown(ns):match("= Total %((%d)"), "3")               -- the panel keeps to its own group
-    group.scripts.OnClick(group)
-    eq(group.text, "US PvE Alliance")
-    group.scripts.OnClick(group)
-    eq(group.text, HORDE)
+    switch.scripts.OnClick(switch)
+    assert(named("US PvE Alliance"))
+    switch.scripts.OnClick(switch)
+    assert(named(HORDE))
     for i = 1, 30 do
         ns.history.chars["Many" .. i] = { samples = {}, sales = {}, group = HORDE, name = "M" .. i,
             now = { gold = i, vendor = 0, pending = 0, auction = 0, liquid = 0, t = 1 } }
@@ -2305,6 +2344,111 @@ test("today and this session follow net worth: unsold things count, not just coi
     clock = nil
 end)
 
+test("keeping an item is no loss: it comes out of the starting figures too", function()
+    world() haul()
+    clock = 1000000
+    local ns = load()
+    local function look(seconds)
+        clock = clock + (seconds or 600)
+        ns.Refresh()
+    end
+    local function nets()
+        return ns.NetChange("today", false), ns.NetChange("session", false)
+    end
+    local function recorded()
+        local out = {}
+        for _, s in ipairs(ns.CharData().samples) do out[#out + 1] = s[3] end
+        return table.concat(out, ",")
+    end
+    local function week()
+        return ns.OverviewData({ allChars = false, group = ns.CharData().group, seconds = 7 * 86400 }, clock)
+    end
+    look(30)
+    local start = ns.Sum(ns.OwnAmounts())
+    look()
+    local before = recorded()
+    clock = clock + 600                                     -- past that five-minute point of the chart
+    ns.Place(2318, link(2318), "keep")                      -- there since the start of the day and the session
+    look()
+    local kept = ns.Sum(ns.OwnAmounts())
+    assert(kept < start)
+    local today, session = nets()
+    eq(today, 0) eq(session, 0)
+    eq(recorded():sub(1, #before), before)                  -- it was worth that then: what was recorded stays
+    local d = week()
+    eq(d.worthChange, 0)                                    -- and the longer change leaves it aside too
+    local marks = {}
+    for _, list in pairs(d.marks) do for _, m in ipairs(list) do marks[#marks + 1] = m end end
+    eq(#marks, 1) eq(marks[1].sign, -1) eq(marks[1].copper, start - kept) eq(marks[1].n, 30)
+    local entry = ns.history.log[#ns.history.log]
+    eq(entry.kind, "value") eq(entry.text, "Left out of the total: Light Leather x30") eq(entry.copper, start - kept)
+    ns.Place(2318, link(2318), "auto")                      -- counted again: no gain
+    look()
+    eq(ns.Sum(ns.OwnAmounts()), start)
+    today, session = nets()
+    eq(today, 0) eq(session, 0)
+    eq(week().worthChange, 0)
+    eq(ns.history.log[#ns.history.log].text, "Counted again: Light Leather x30")
+    -- looted after the start: keeping it takes back the gain, and only that
+    put(0, 4, 6450, 4)                                      -- 8s at a vendor
+    look()
+    today, session = nets()
+    eq(today, 800) eq(session, 800)
+    bags[0][4] = nil
+    put(0, 4, 2447, 5)                                      -- looted: more of what was there from the start
+    purse = purse
+    look()
+    local gained = ns.NetChange("today", false)
+    assert(gained > 0)
+    ns.Place(2447, link(2447), "keep")                      -- both the old stack and the new one
+    look()
+    today, session = nets()
+    eq(today, 0) eq(session, 0)
+    -- spending still shows as spending, and loot of a kept item changes nothing
+    purse = purse - 100
+    put(0, 5, 2447, 5)
+    look()
+    today, session = nets()
+    eq(today, -100) eq(session, -100)
+    clock = nil
+end)
+
+test("what another character chose to keep is no loss at the next login", function()
+    world() haul()
+    clock = 1000000
+    local ns = load()
+    clock = clock + 30
+    ns.Refresh()
+    local saved, char = ns.history, MilkMoneyCharDB
+    ns.db.ignored[2318] = "Light Leather"                   -- chosen elsewhere, while this one was away
+    local db = ns.db
+    clock = clock + 86400
+    local again = load(db, nil, saved)
+    clock = clock + 30
+    again.Refresh()
+    eq(again.NetChange("today", false), 0)
+    eq(again.NetChange("session", false), 0)
+    clock = nil
+end)
+
+test("keeping before a reload has settled is no loss", function()
+    world() haul()
+    clock = 1000000
+    local ns = load()
+    local char = MilkMoneyCharDB
+    ns.fire("PLAYER_ENTERING_WORLD", true, false)
+    clock = clock + 30
+    ns.Refresh()
+    ns.db.ignored[2318] = "Light Leather"
+    local again = load(ns.db, char, ns.history)
+    again.fire("PLAYER_ENTERING_WORLD", false, true)
+    clock = clock + 30
+    again.Refresh()
+    eq(again.NetChange("session", false), 0)
+    eq(again.NetChange("today", false), 0)
+    clock = nil
+end)
+
 test("today starts where yesterday ended, is kept through a relog, and alts' mail is no loss", function()
     world() haul()
     clock = 1000000
@@ -2395,6 +2539,92 @@ test("a /reload carries the session on; logging in starts a new one", function()
     broken.fire("PLAYER_ENTERING_WORLD", false, true)
     eq(broken.NetChange("session", false), 0)
     clock = nil
+end)
+
+test("this dungeon: counted inside and for 5 minutes after, under this session", function()
+    world() haul()
+    clock = 1000000
+    local inside, name = false, "The Deadmines"
+    IsInInstance = function() return inside, inside and "party" or "none" end
+    GetInstanceInfo = function() return name, "party" end
+    local ns = load()
+    local char = MilkMoneyCharDB
+    local function enter(n, isIn, isLogin, isReload)
+        inside = isIn
+        n.fire("PLAYER_ENTERING_WORLD", isLogin or false, isReload or false)
+    end
+    local function labels(n)
+        local out = {}
+        for _, line in ipairs(n.Lines(n.db, n.result)) do
+            if line.budget then out[#out + 1] = line.label end
+        end
+        return table.concat(out, ", ")
+    end
+    local function gain(n, copper)
+        clock = clock + 60
+        purse = purse + copper
+        n.Refresh()
+    end
+    enter(ns, false, true)
+    clock = clock + 30
+    ns.Refresh()
+    gain(ns, 1000)                                          -- before the dungeon
+    eq(labels(ns), "Today, This session")
+    enter(ns, true)
+    eq(labels(ns), "Today, This session, This dungeon")
+    eq(ns.NetChange("dungeon", false), 0)
+    gain(ns, 500)
+    eq(ns.NetChange("dungeon", false), 500)
+    eq(ns.NetChange("session", false), 1500)
+    -- just after leaving it still counts
+    enter(ns, false)
+    clock = clock + 200
+    gain(ns, 100)                                           -- 260 seconds after
+    eq(labels(ns), "Today, This session, Last dungeon")
+    eq(ns.NetChange("dungeon", false), 600)
+    -- back into the same one in time: it carries on, and the 5 minutes start again at the next way out
+    enter(ns, true)
+    eq(labels(ns), "Today, This session, This dungeon")
+    clock = clock + 900
+    gain(ns, 50)
+    eq(ns.NetChange("dungeon", false), 650)
+    enter(ns, false)
+    clock = clock + 301
+    eq(labels(ns), "Today, This session")
+    eq(ns.Dungeon(), nil) eq(char.dungeon, nil)
+    -- going in again starts over
+    enter(ns, true)
+    eq(ns.NetChange("dungeon", false), 0)
+    gain(ns, 70)
+    -- a /reload carries it on
+    local again = load(nil, char, ns.history)
+    enter(again, true, false, true)
+    clock = clock + 30
+    again.Refresh()
+    eq(again.NetChange("dungeon", false), 70)
+    -- another dungeon starts over, even straight from the last
+    name = "Ragefire Chasm"
+    enter(again, true)
+    eq(again.NetChange("dungeon", false), 0)
+    -- turned off in the settings
+    again.db.panelDungeon = false
+    eq(labels(again), "Today, This session")
+    again.db.panelDungeon = true
+    -- logging in starts afresh; logging in inside one counts from the first settled look
+    local fresh = load(nil, char, again.history)
+    enter(fresh, true, true)
+    eq(fresh.NetChange("dungeon", false), 0)
+    clock = clock + 30
+    fresh.Refresh()
+    gain(fresh, 40)
+    eq(fresh.NetChange("dungeon", false), 40)
+    -- a raid is no dungeon
+    enter(fresh, false)
+    clock = clock + 400
+    IsInInstance = function() return true, "raid" end
+    fresh.fire("PLAYER_ENTERING_WORLD", false, false)
+    eq(fresh.Dungeon(), nil)
+    IsInInstance, GetInstanceInfo, clock = nil, nil, nil
 end)
 
 test("nothing is booked when recording is off, and the first gold seen is not income", function()
@@ -2782,24 +3012,31 @@ test("a pop-up when there is no price addon, once a day", function()
     local ns = afterLogin()
     Auctionator, TSM_API, AucAdvanced = nil, nil, nil
     ns.Refresh()
-    ns.CheckPriceAddon(clock)
+    local function login(isLogin)
+        ns.fire("PLAYER_ENTERING_WORLD", isLogin, not isLogin)
+        ns.CheckPriceAddon()
+    end
+    ns.char.addonHinted = nil
+    ns.CheckPriceAddon()
     eq(toastText(), "Milk Money needs a price addon | Install Auctionator, TradeSkillMaster, Auctioneer or Daylight UI for auction values. Using vendor prices for now.")
     ns.NextToast()
-    ns.CheckPriceAddon(clock + 3600)                        -- not again today
+    ns.CheckPriceAddon()                                    -- once each login
     eq(toastText(), nil)
-    ns.CheckPriceAddon(clock + 86400)
+    login(false)                                            -- a /reload is not another
+    eq(toastText(), nil)
+    login(true)                                             -- logging in again, however soon
     assert(toastText())
     ns.NextToast()
     ns.db.mode = "vendor"                                   -- vendor prices on purpose
-    ns.CheckPriceAddon(clock + 2 * 86400)
+    login(true)
     eq(toastText(), nil)
     ns.db.mode = "best"
     ns.db.addonHint = false
-    ns.CheckPriceAddon(clock + 3 * 86400)
+    login(true)
     eq(toastText(), nil)
     ns.db.addonHint = true
     auctionator({})
-    ns.CheckPriceAddon(clock + 4 * 86400)                   -- has one
+    login(true)                                             -- has one
     eq(toastText(), nil)
     clock = nil
 end)
@@ -2836,12 +3073,13 @@ test("a reminder when auction prices are old", function()
     assert(toastText())
     ns.NextToast()
     clock = clock + 5 * 3600                                -- well after the last reminder
-    ns.fire("AUCTION_HOUSE_SHOW")                           -- at the auction house: no need to say it
+    ns.fire("AUCTION_HOUSE_SHOW")
     ns.CheckPriceAge(clock)
-    eq(toastText(), nil)
+    eq(toastText(), nil)                                    -- nothing is said while at the auction house
     ns.fire("AUCTION_HOUSE_CLOSED")
-    ns.CheckPriceAge(clock + 3600)                          -- and not soon after leaving it
-    eq(toastText(), nil)
+    ns.CheckPriceAge(clock)                                 -- left without a scan: the prices are still old
+    assert(toastText())
+    ns.NextToast()
     auctionator({ [2318] = 40, [2447] = 60, [6450] = 205 }, { [2318] = 0, [2447] = 0, [6450] = 9 })
     ns.Refresh()
     ns.CheckPriceAge(clock + 30 * 3600)                     -- the middle price is from today: fine
@@ -2899,7 +3137,7 @@ local function lootWindow(slots)
     GetNumLootItems = function() return #slots end
     GetLootSlotType = function(i) return slots[i].coin and 2 or 1 end
     GetLootSlotLink = function(i) return slots[i].item and link(slots[i].item) end
-    GetLootSlotInfo = function(i) local s = slots[i] return "icon", "name", s.count or 0, nil, 1, s.locked end
+    GetLootSlotInfo = function(i) local s = slots[i] return "icon", "name", s.count or 0, nil, s.quality or 1, s.locked end
     GetLootSourceInfo = function(i) return unpack(slots[i].from) end
 end
 
@@ -2916,6 +3154,81 @@ local KOBOLD, KOBOLD2, VEIN = "Creature-0-1-2-3-475-00001", "Creature-0-1-2-3-47
 local function farmDay(ns)
     return ns.CharData().farm[dayOf(clock)]
 end
+
+test("how old the prices are goes by the last scan, whatever the items' own ages say", function()
+    local ns = afterLogin()
+    local day = 86400
+    local scannedAt
+    AucAdvanced = { API = { GetMarketValue = function() return 90 end },
+        Scan = { GetScanStats = function() return { LastScan = scannedAt } end } }
+    Auctionator = nil
+    ns.Refresh()
+    local function check(after)
+        ns.char.remindedAt = nil
+        ns.CheckPriceAge(clock + (after or 0))
+        local said = toastText()
+        if said then ns.NextToast() end
+        return said and said:match("^[^|]-days? old")
+    end
+    scannedAt = clock - day + 60                             -- under a day ago
+    eq(ns.PriceAge(clock), 0) eq(check(), nil)
+    eq(check(60), "Your auction prices are 1 day old")
+    scannedAt = clock - 3 * day - 3600
+    eq(check(), "Your auction prices are 3 days old")        -- Auctioneer keeps no item ages: not needed
+    ns.db.scanAge = 4
+    eq(check(), nil)
+    ns.db.scanAge = 1
+    ns.db.mode = "vendor"
+    eq(check(), nil)
+    ns.db.mode = "best"
+    scannedAt = nil                                          -- it can't say, and has no ages: quiet
+    eq(ns.PriceAge(clock), nil) eq(check(), nil)
+    -- just scanned: items it has never seen don't call the prices old
+    AucAdvanced = nil
+    auctionator({ [2318] = 40, [2447] = 60, [6450] = 205 }, {})
+    ns.history.auctionatorAt = clock - 60
+    ns.Refresh()
+    eq(ns.PriceAge(clock), 0) eq(check(), nil)
+    AucAdvanced, clock = nil, nil
+end)
+
+test("only a reminder shown starts the wait for the next; opening the auction house does not", function()
+    world() haul()
+    clock = 1000000
+    auctionator({}, {})                                     -- nothing scanned yet
+    local ns = load()
+    ns.Refresh()
+    ns.char.remindedAt = nil
+    ns.fire("AUCTION_HOUSE_SHOW")
+    ns.fire("AUCTION_HOUSE_CLOSED")
+    eq(ns.char.remindedAt, nil)
+    ns.CheckPriceAge(clock)                                 -- opened and shut without a scan: still told
+    eq(ns.char.remindedAt, clock)
+    ns.CheckPriceAge(clock + 3600)
+    eq(ns.char.remindedAt, clock)                           -- not again within the 2 hours
+    ns.CheckPriceAge(clock + 2 * 3600)
+    eq(ns.char.remindedAt, clock + 2 * 3600)
+    clock = nil
+end)
+
+test("a bound item in the bags is marked soulbound for the sorting window", function()
+    world() haul()
+    put(1, 1, 6450, 4, { isBound = true })
+    local ns = load()
+    local bound, free = 0, 0
+    for _, list in pairs(ns.Sections()) do
+        for _, row in ipairs(list) do
+            if row.bag == 1 and row.slot == 1 then
+                eq(row.soulbound, true) eq(row.noAuction, true)
+                bound = bound + 1
+            else
+                eq(row.soulbound, nil)
+                free = free + 1
+            end
+        end
+    end
+    eq(bound, 1) assert(free > 0)
+end)
 
 test("looting a corpse counts for the zone and the mob", function()
     farmWorld(KOBOLD, "Kobold Miner")
@@ -2957,12 +3270,45 @@ test("loot from several corpses is shared out, and auto loot's late gold still c
     eq(mob.coin, 400)
     eq(mob.items, ns.LootValue(link(2447), 2))
     eq(mob.name, nil)
-    eq(#ns.FarmMobs({ sort = "total" }, clock), 0)          -- never named: not listed
+    local listed = ns.FarmMobs({ sort = "total" }, clock)
+    eq(#listed, 1) eq(listed[1].name, "Unnamed mob #475")   -- never named: listed by its number
+    eq(mob.name, nil)                                       -- which is not saved as its name
     eq(farmDay(ns).zones["Elwynn Forest"].coin, 400)
     clock = clock + 60
     pay(ns, 77)                                             -- other gold later: not loot
     eq(farmDay(ns).zones["Elwynn Forest"].coin, 400)
     clock = nil
+end)
+
+test("in a dungeon, where names are kept from addons, mobs are still listed and named by number when known", function()
+    farmWorld(nil, nil)
+    local secret = {}                                       -- what the game hands out for a name it keeps back
+    issecretvalue = function(v) return v == secret end
+    UnitGUID = function(unit) if unit == "player" then return guid end return secret end
+    UnitName = function(unit) if unit == "player" then return "Tester" end return secret end
+    GetRealZoneText = function() return "The Drowned City" end
+    local answer                                            -- what the game says when asked by number
+    C_TooltipInfo = { GetHyperlink = function(l)
+        eq(l, "unit:Creature-0-0-0-0-475-0000000000")
+        return answer and { lines = { { leftText = answer } } }
+    end }
+    RETRIEVING_DATA = "Retrieving data"
+    local ns = load()
+    lootWindow({ { coin = 250, from = { KOBOLD, 250 } } })
+    ns.fire("LOOT_OPENED") pay(ns, 250) ns.fire("LOOT_SLOT_CLEARED", 1) ns.fire("LOOT_CLOSED")
+    local function first(o) return ns.FarmMobs(o or { sort = "total" }, clock)[1] end
+    eq(first().name, "Unnamed mob #475")
+    eq(first({ sort = "each", zone = "The Drowned City" }).name, "Unnamed mob #475")  -- the Zones page's best
+    for _, nothing in ipairs({ "Retrieving data", "Unknown", secret }) do
+        answer = nothing
+        eq(first().name, "Unnamed mob #475")
+    end
+    answer = "Drowned Guardian"                             -- the game has it now
+    eq(first().name, "Drowned Guardian")
+    eq(farmDay(ns).mobs["c:475"].name, "Drowned Guardian")  -- and it is kept
+    answer = nil
+    eq(first().name, "Drowned Guardian")
+    issecretvalue, C_TooltipInfo, RETRIEVING_DATA, clock = nil, nil, nil, nil
 end)
 
 test("a gathered node is named by the cast aimed at it", function()
@@ -3153,6 +3499,8 @@ test("the Zones page", function()
         if f.kind == "Button" and f.row and f.row.name == "Westfall" and f.shown then f.scripts.OnClick(f) end
     end
     eq(ns.db.chart.farmZone, "Westfall")
+    eq(ns.db.chart.tab, "mobs")                             -- a click on a zone goes to its mobs
+    ns.OpenWindow("farm")                                   -- and it is the one in detail on coming back
     t = texts()
     assert(t:find("WESTFALL|", 1, true) and not t:find("WESTFALL|#", 1, true), t)       -- five minutes: no rank
     assert(t:find("No mobs looted here in this time.", 1, true), t)
@@ -3164,7 +3512,7 @@ test("the Zones page", function()
     clock = nil
 end)
 
-test("the Mobs page: each with its zone, and no unknown names", function()
+test("the Mobs page: each with its zone; one without a name goes by its number", function()
     farmWorld(KOBOLD, "Kobold Miner")
     local ns = load()
     lootWindow({ { coin = 250, from = { KOBOLD, 250 } }, { item = 2318, count = 2, from = { KOBOLD, 2 } } })
@@ -3183,11 +3531,11 @@ test("the Mobs page: each with its zone, and no unknown names", function()
     ns.fire("LOOT_OPENED") pay(ns, 10) ns.fire("LOOT_CLOSED")
     ns.OpenWindow("mobs")
     local t = texts()
-    assert(t:find("1|Kobold Miner|Elwynn Forest|2|2s 60c|76c|3s 36c|1s 68c", 1, true), t)   -- mostly looted in Elwynn
+    assert(t:find("2|Kobold Miner|Elwynn Forest|2|2s 60c|76c|3s 36c|1s 68c", 1, true), t)   -- mostly looted in Elwynn
     assert(not t:find("Unknown", 1, true), t)
-    assert(t:find("LOOTED FROM MOBS AND NODES|3s 36c", 1, true), t)
-    assert(t:find("BEST EACH|1s 68c|Kobold Miner", 1, true), t)
-    eq(#ns.FarmMobs({ sort = "each" }, clock), 1)
+    assert(t:find("LOOTED FROM MOBS AND NODES|12s", 1, true), t)
+    assert(t:find("BEST EACH|9s|Unnamed mob #99", 1, true), t)
+    eq(#ns.FarmMobs({ sort = "each" }, clock), 2)
     -- its own sort order, apart from the zones page's
     for _, f in ipairs(frames) do
         if f.kind == "Button" and f.column and f.column.key == "zone" and f.scripts.OnClick then f.scripts.OnClick(f) end
@@ -3203,6 +3551,149 @@ test("the Mobs page: each with its zone, and no unknown names", function()
         [dayOf(clock)] = { zones = {}, mobs = { ["c:1"] = { name = "Old Wolf", n = 2, coin = 50, items = 0, zone = "Durotar" } } } } } } })
     eq(old.FarmMobs({ sort = "each" }, clock)[1].zone, "Durotar")
     eq(#old.FarmMobs({ sort = "each", zone = "Durotar" }, clock), 1)
+    clock = nil
+end)
+
+test("the Mobs page by zone: from a click on a zone, or its dropdown with a search, and cleared", function()
+    farmWorld(KOBOLD, "Kobold Miner")
+    local ns = load()
+    local function kill(zone, name, mob, copper)
+        GetRealZoneText = function() return zone end
+        UnitGUID = function(unit) if unit == "target" then return mob end return guid end
+        UnitName = function(unit) if unit == "target" then return name end return "Tester" end
+        lootWindow({ { coin = copper, from = { mob, copper } } })
+        ns.fire("LOOT_OPENED") pay(ns, copper) ns.fire("LOOT_CLOSED")
+    end
+    kill("Elwynn Forest", "Kobold Miner", KOBOLD, 500)
+    kill("Westfall", "Defias Thug", "Creature-0-1-2-3-99-00007", 300)
+    kill("Westfall", "Kobold Miner", KOBOLD2, 10)           -- mostly an Elwynn mob, seen in Westfall too
+    ns.OpenWindow("farm")
+    local function button(test)
+        for _, f in ipairs(frames) do if f.kind == "Button" and f.shown and test(f) then return f end end
+    end
+    local function listed()
+        local out = {}
+        for _, f in ipairs(frames) do
+            if f.kind == "Button" and f.shown and f.row and f.cells and f.row.each then out[#out + 1] = f.row.name end
+        end
+        table.sort(out)
+        return table.concat(out, ",")
+    end
+    local zoneRow = button(function(f) return f.row and f.row.name == "Westfall" end)
+    zoneRow.scripts.OnClick(zoneRow)
+    eq(ns.db.chart.tab, "mobs")
+    eq(listed(), "Defias Thug,Kobold Miner")
+    local drop
+    for _, f in ipairs(frames) do if f.zoneFilter then drop = f end end
+    assert(drop.text:find("Westfall", 1, true), drop.text)
+    local clear
+    for _, f in ipairs(frames) do if f.clears == "mobs" then clear = f end end
+    eq(clear.shown, true)
+    clear.scripts.OnClick(clear)
+    eq(clear.shown, false)
+    assert(drop.text:find("All zones", 1, true), drop.text)
+    -- the dropdown, narrowed by what is typed
+    drop.scripts.OnClick(drop)
+    local box
+    for _, f in ipairs(frames) do if f.menuSearch then box = f end end
+    eq(box.shown, true)
+    local function type(text)
+        box.text = text
+        box.scripts.OnTextChanged(box)
+    end
+    local function offered()
+        local out = {}
+        for _, f in ipairs(frames) do if f.option and f.shown then out[#out + 1] = f.option.label end end
+        return table.concat(out, ",")
+    end
+    eq(offered(), "All,Elwynn Forest,Westfall")
+    type("WEST")
+    eq(offered(), "Westfall")
+    type("nowhere")
+    eq(offered(), "")
+    type("elw")
+    box.scripts.OnEnterPressed(box)                          -- Enter takes the first match
+    eq(listed(), "Kobold Miner")
+    assert(drop.text:find("Elwynn Forest", 1, true), drop.text)
+    -- a click on a zone takes off what else narrowed the list
+    for _, f in ipairs(frames) do
+        if f.kind == "EditBox" and f.search == "mobs" then
+            f.text = "zzz"
+            f.scripts.OnTextChanged(f)
+        end
+    end
+    eq(listed(), "")
+    ns.ShowZoneMobs("Westfall")
+    eq(listed(), "Defias Thug,Kobold Miner")
+    clock = nil
+end)
+
+test("bosses and rares are marked: as the game calls them, or after a boss fight won in a dungeon", function()
+    farmWorld(KOBOLD, "Kobold Miner")
+    local kind = "normal"
+    UnitClassification = function(unit) if unit == "target" then return kind end return "normal" end
+    local ns = load()
+    local function loot(mob, slots)
+        lootWindow(slots or { { coin = 100, from = { mob, 100 } } })
+        if not slots then
+            ns.fire("LOOT_OPENED") pay(ns, 100) ns.fire("LOOT_CLOSED")
+        else
+            ns.fire("LOOT_OPENED")
+            for i = 1, #slots do ns.fire("LOOT_SLOT_CLEARED", i) end
+            ns.fire("LOOT_CLOSED")
+        end
+    end
+    local function tag(id)
+        local row = farmDay(ns).mobs["c:" .. id]
+        return row and row.tag
+    end
+    loot(KOBOLD)
+    eq(tag(475), nil)
+    local function target(mob) UnitGUID = function(unit) if unit == "target" then return mob end return guid end end
+    kind = "rareelite"
+    target("Creature-0-1-2-3-500-00001")
+    loot("Creature-0-1-2-3-500-00001")
+    eq(tag(500), "rare")
+    kind = "worldboss"
+    target("Creature-0-1-2-3-501-00001")
+    loot("Creature-0-1-2-3-501-00001")
+    eq(tag(501), "boss")
+    kind = "elite"
+    target("Creature-0-1-2-3-502-00001")
+    loot("Creature-0-1-2-3-502-00001")
+    eq(tag(502), nil)
+    -- in a dungeon the game keeps units from addons: the fight won says a boss's corpse is coming
+    UnitClassification, UnitGUID = nil, function(unit) if unit == "player" then return guid end return nil end
+    local function drop(id, quality, n)
+        local mob = ("Creature-0-1-2-3-%d-0000%d"):format(id, n or 1)
+        loot(mob, { { item = 2447, count = 1, quality = quality, from = { mob, 1 } } })
+    end
+    drop(600, 3)
+    eq(tag(600), nil)                                        -- no fight won
+    ns.fire("ENCOUNTER_END", 1, "Wiped", 1, 5, 0)
+    drop(601, 3)
+    eq(tag(601), nil)                                        -- lost
+    ns.fire("ENCOUNTER_END", 1, "Won", 1, 5, 1)
+    drop(602, 2)
+    eq(tag(602), nil)                                        -- trash on the way: nothing rare in it
+    drop(603, 3)
+    eq(tag(603), "boss")
+    drop(604, 3)
+    eq(tag(604), nil)                                        -- one corpse for each fight
+    ns.fire("ENCOUNTER_END", 2, "Won again", 1, 5, 1)
+    clock = clock + 301
+    drop(605, 3)
+    eq(tag(605), nil)                                        -- too long after
+    -- shown to the left of the number looted
+    ns.OpenWindow("mobs")
+    local t = texts()
+    assert(t:find("|boss 1|", 1, true), t)
+    assert(t:find("|rare 1|", 1, true), t)
+    -- kept over a reload; damaged values are dropped
+    farmDay(ns).mobs["c:475"].tag = 7
+    local again = load(nil, nil, ns.history)
+    eq(again.CharData().farm[dayOf(clock)].mobs["c:603"].tag, "boss")
+    eq(again.CharData().farm[dayOf(clock)].mobs["c:475"].tag, nil)
     clock = nil
 end)
 
@@ -3299,12 +3790,12 @@ test("the menu: a nav of pages, who is shown, and a page that scrolls", function
             labels[#labels + 1] = f.text
         end
     end
-    eq(table.concat(labels, ","), "Overview,Stats,Zones,Mobs,Loot,Spending,Best sellers,Items,Characters")
+    eq(table.concat(labels, ","), "Overview,Stats,Zones,Mobs,Loot,Spending,Best sellers,Items,Characters,Logs")
     assert(texts():find("Overview|How your gold is doing", 1, true))
     local all
     for _, f in ipairs(frames) do
-        -- the one at the foot of the nav, not the time range's or the To sell page's
-        if f.kind == "Button" and f.text == "All" and f.point and f.point[3] < -400 then all = f end
+        -- the one on top of the nav, not the time range's or the To sell page's
+        if f.kind == "Button" and f.text == "All" and f.point and f.point[3] == -10 and f.parent.parent == MilkMoneyWindow then all = f end
     end
     all.scripts.OnClick(all)
     eq(ns.db.chart.all, true)
@@ -3510,7 +4001,7 @@ test("no Sell button any more; the sorting window opens at a vendor and nothing 
     eq(MilkMoneySorter.sell.shown, false)
     tap("vendor", "Silk Bandage")
     eq(#ns.SelectedForSale(), 0)
-    pressSell() pressSell() pressSell()
+    pressSell() pressSell()
     eq(#used, 0)
     ns.fire("AUCTION_HOUSE_CLOSED")
     eq(MilkMoneySorter.shown, false)
@@ -3528,7 +4019,7 @@ test("no Sell button any more; the sorting window opens at a vendor and nothing 
     eq(MilkMoneySorter.shown, false)
 end)
 
-test("selling: only what was selected, and only on the third click", function()
+test("selling: only what was selected, and only on the second click", function()
     vendorWorld()
     local ns = load()
     ns.fire("MERCHANT_SHOW")
@@ -3537,23 +4028,19 @@ test("selling: only what was selected, and only on the third click", function()
     eq(sortRow("vendor", "Cracked Bill").check.shown, true)
     eq(sortRow("vendor", "Silk Bandage").check.shown, false)
     pressSell()
-    eq(sellLabel(), "Click 2 more times to sell 1 stack")
-    pressSell(0.1) pressSell(0.1)                           -- a quick double click confirms nothing
-    eq(sellLabel(), "Click 2 more times to sell 1 stack")
-    pressSell()
     eq(sellLabel(), "Last click: sell 1 stack for 56c")
+    eq(#used, 0)
     drain()                                                 -- (this also runs the count's own time limit)
     eq(#used, 0)
     eq(sellLabel(), "Sell 1 stack for 56c")
     -- the count starts again after a pause
-    pressSell() pressSell() pressSell(9)
-    eq(#used, 0) eq(sellLabel(), "Click 2 more times to sell 1 stack")
+    pressSell() pressSell(9)
+    eq(#used, 0) eq(sellLabel(), "Last click: sell 1 stack for 56c")
     -- and when the selection changes
-    pressSell()
     tap("vendor", "Silk Bandage")
     eq(sellLabel(), "Sell 2 stacks for 8s 56c")
     tap("vendor", "Silk Bandage")                           -- a second click takes it back
-    pressSell() pressSell()
+    pressSell()
     eq(#used, 0)
     timers = {}
     printed = {}
@@ -3563,14 +4050,14 @@ test("selling: only what was selected, and only on the third click", function()
     eq(strip(printed[1]), "Milk Money: Sold 1 stack for 56c.")
     eq(bags[1][1].itemID, 6450)
     eq(#ns.SelectedForSale(), 0)
-    pressSell() pressSell() pressSell()                     -- nothing is left chosen
+    pressSell() pressSell()                     -- nothing is left chosen
     drain()
     eq(#used, 1)
     -- an item that goes to auction can be chosen too, and brings the vendor's price
     tap("auction", "Light Leather")
     assert(sellLabel():find("^Sell 1 stack for"), sellLabel())
     -- leaving the vendor forgets the choice
-    pressSell() pressSell()
+    pressSell()
     ns.fire("MERCHANT_CLOSED")
     ns.fire("MERCHANT_SHOW")
     eq(#ns.SelectedForSale(), 0)
@@ -3593,7 +4080,7 @@ test("selling: Keep is safe, and each stack is looked at again", function()
     assert(MilkMoneySorter.note.text:find("Items in Keep can't be sold", 1, true), MilkMoneySorter.note.text)
     -- selected, then kept: dropped from the choice at once
     tap("vendor", "Cracked Bill")
-    pressSell() pressSell()
+    pressSell()
     drag("vendor", "Cracked Bill", "keep")
     eq(#ns.SelectedForSale(), 0)
     pressSell()
@@ -3603,7 +4090,7 @@ test("selling: Keep is safe, and each stack is looked at again", function()
     ns.Refresh()
     -- a slot that changes between clicks is dropped, and the count starts again
     tap("vendor", "Silk Bandage") tap("vendor", "Cracked Bill")
-    pressSell() pressSell()
+    pressSell()
     put(1, 2, 2318, 1)                                      -- the junk's slot now holds leather
     ns.Refresh()
     eq(#ns.SelectedForSale(), 1)
@@ -3613,7 +4100,7 @@ test("selling: Keep is safe, and each stack is looked at again", function()
     put(1, 2, 50, 3) ns.Refresh()
     tap("vendor", "Cracked Bill")
     timers = {}
-    pressSell() pressSell() pressSell()                     -- the bandages go first, being worth more
+    pressSell() pressSell()                     -- the bandages go first, being worth more
     put(1, 2, 2318, 1)
     printed = {}
     drain()
@@ -3623,7 +4110,7 @@ test("selling: Keep is safe, and each stack is looked at again", function()
     ns.fire("MERCHANT_CLOSED") ns.fire("MERCHANT_SHOW")
     put(1, 2, 50, 3) ns.Refresh()
     tap("vendor", "Cracked Bill")
-    pressSell() pressSell()
+    pressSell()
     put(1, 2, 50, 9)
     ns.Refresh()
     eq(#ns.SelectedForSale(), 0)
@@ -3636,7 +4123,7 @@ test("selling: Keep is safe, and each stack is looked at again", function()
     used = {}
     tap("vendor", "Silk Bandage") tap("vendor", "Cracked Bill")
     timers = {}
-    pressSell() pressSell() pressSell()
+    pressSell() pressSell()
     put(1, 2, 50, 20)
     drain()
     eq(table.concat(used, ","), "1:1")
@@ -3645,7 +4132,7 @@ test("selling: Keep is safe, and each stack is looked at again", function()
     used = {}
     tap("vendor", "Silk Bandage") tap("vendor", "Cracked Bill")
     timers = {}
-    pressSell() pressSell() pressSell()
+    pressSell() pressSell()
     ns.fire("MERCHANT_CLOSED")
     drain()
     eq(#used, 1)
@@ -3656,13 +4143,13 @@ test("selling: Keep is safe, and each stack is looked at again", function()
     InRepairMode = function() return true end
     tap("vendor", "Cracked Bill")
     timers = {}
-    pressSell() pressSell() pressSell()
+    pressSell() pressSell()
     drain()
     eq(#used, 0)
     InRepairMode = nil
     InCombatLockdown = function() return true end
     tap("vendor", "Cracked Bill")
-    pressSell() pressSell() pressSell()
+    pressSell() pressSell()
     drain()
     eq(#used, 0)
     -- many or rare items are pointed out
@@ -3691,7 +4178,7 @@ test("selling: Keep is safe, and each stack is looked at again", function()
     other.scripts.OnClick(other, "LeftButton")
     eq(#ns.SelectedForSale(), 12)
     used, timers = {}, {}
-    pressSell() pressSell() pressSell()
+    pressSell() pressSell()
     for _ = 1, 40 do runTimers() end
     eq(#used, 12)
 end)
@@ -3827,7 +4314,7 @@ test("the sorting window opens where each switch says, all on to begin with", fu
         ns.fire(event .. "_SHOW")
         eq(MilkMoneySorter.sell.shown, false, event)
         tap("vendor", "Cracked Bill")
-        pressSell() pressSell() pressSell() drain()
+        pressSell() pressSell() drain()
         eq(#used, 0, event) eq(#ns.SelectedForSale(), 0)
         ns.fire(event .. "_CLOSED")
     end
@@ -3837,7 +4324,7 @@ test("the sorting window opens where each switch says, all on to begin with", fu
         ns.fire(event .. "_SHOW")
         timers = {}
         tap("vendor", "Cracked Bill")
-        pressSell() pressSell() pressSell() drain()
+        pressSell() pressSell() drain()
         eq(#used, 0, "vendor and " .. event)
         ns.fire(event .. "_CLOSED") ns.fire("MERCHANT_CLOSED")
     end
@@ -3917,7 +4404,7 @@ test("the sorting window's search looks through all three sections, and hides no
         box:SetText(value) box.scripts.OnTextChanged(box)
     end
     tap("vendor", "Cracked Bill") tap("vendor", "Silk Bandage")
-    pressSell() pressSell()
+    pressSell()
     typed("BI")                                             -- the junk matches, the bandages don't
     eq(sortNames("vendor"), "Cracked Bill")
     eq(sortNames("keep"), "") eq(sortNames("auction"), "")
@@ -3931,7 +4418,7 @@ test("the sorting window's search looks through all three sections, and hides no
     typed("%")                                              -- plain text, not a pattern
     eq(sortNames("vendor") .. sortNames("keep") .. sortNames("auction"), "")
     eq(#ns.SelectedForSale(), 0)
-    pressSell() pressSell() pressSell() drain()
+    pressSell() pressSell() drain()
     eq(#used, 0)
     typed("")
     eq(sortNames("vendor"), "Silk Bandage,Cracked Bill")
@@ -4173,7 +4660,7 @@ test("a mailbox or auction house whose closing is never announced doesn't block 
         ns.fire("MERCHANT_SHOW")
         tap("vendor", "Refreshing Spring Water")
         printed = {}
-        pressSell() pressSell() pressSell()
+        pressSell() pressSell()
         drain()
         eq(table.concat(used, ","), "2:1", place .. ": " .. strip(table.concat(printed, "|")))
         ns.fire("MERCHANT_CLOSED")
@@ -4195,23 +4682,24 @@ test("the game's own word that a window closed counts too", function()
     end
 end)
 
-test("a stack that isn't sold says why, and a click that is too quick says so", function()
+test("a stack that isn't sold says why, and two quick clicks sell", function()
     vendorWorld()
     local ns = load()
     ns.db.sortBy = "value"
     ns.fire("MERCHANT_SHOW")
     tap("vendor", "Cracked Bill")
     pressSell()
-    pressSell(0.1)
-    assert(MilkMoneySorter.note.text:find("Too quick", 1, true), MilkMoneySorter.note.text)
-    eq(sellLabel(), "Click 2 more times to sell 1 stack")
-    pressSell()
-    assert(not MilkMoneySorter.note.text:find("Too quick", 1, true), MilkMoneySorter.note.text)
+    timers = {}
+    pressSell(0)                                            -- the same instant: it counts
+    drain()
+    eq(table.concat(used, ","), "1:2")
+    used = {}
+    put(1, 2, 50, 3) ns.Refresh()
     local function said(setup)
         ns.fire("MERCHANT_CLOSED") ns.fire("MERCHANT_SHOW")
         tap("vendor", "Cracked Bill")
         timers, printed = {}, {}
-        pressSell() pressSell()
+        pressSell()
         setup()
         pressSell()
         drain()
@@ -4445,6 +4933,104 @@ test("Attach all puts the To auction stacks on the letter, only at the mailbox, 
     eq(count, 1)
 end)
 
+local function sellAllButton()
+    return sortColumn("vendor").sellAll
+end
+
+test("Sell all chooses what To vendor lists, and sells it only on a second click", function()
+    vendorWorld()
+    local ns = load()
+    ns.OpenSorter()
+    local b = sellAllButton()
+    eq(b.shown, false)                                      -- no vendor
+    ns.fire("MERCHANT_SHOW")
+    eq(b.shown, true) eq(b.text, "Sell all")
+    ns.Ignore(6450, link(6450))
+    put(1, 3, 2447, 1)
+    ns.Refresh()
+    local listed = #ns.Sections().vendor
+    assert(listed >= 1)
+    tap("auction", "Light Leather")                          -- chosen by hand from another section: not part of it
+    b.scripts.OnEnter(b) b.scripts.OnLeave(b)
+    local function click() b.scripts.OnClick(b, "LeftButton") end
+    click()
+    eq(#used, 0) eq(b.text, "Confirm") eq(#ns.SelectedForSale(), listed)
+    for _, row in ipairs(ns.SelectedForSale()) do
+        assert(row.itemID ~= 6450, "a kept stack")
+        eq(sortRow("vendor", row.name).check.shown, true)    -- what will sell is shown as chosen
+    end
+    drain()                                                 -- left too long: it must be asked again
+    eq(#used, 0) eq(b.text, "Sell all")
+    click()
+    eq(#used, 0)
+    timers = {}
+    click()
+    drain()
+    eq(#used, listed)
+    for _, slot in ipairs(used) do assert(slot ~= "1:1", "the kept bandages were sold") end
+    -- a choice that changes between the clicks is asked about again
+    used = {}
+    put(1, 2, 50, 3) ns.Refresh()
+    click()
+    put(1, 2, 50, 9) ns.Refresh()
+    eq(b.text, "Sell all")
+    click()
+    eq(#used, 0) eq(b.text, "Confirm")
+    -- the Sell button along the bottom confirms it too
+    timers = {}
+    pressSell()
+    drain()
+    assert(#used >= 1)
+    -- not in a fight, with another place open, or once the vendor is gone
+    used = {}
+    put(1, 2, 50, 3) ns.Refresh()
+    InCombatLockdown = function() return true end click() click()
+    InCombatLockdown = function() return false end
+    ns.fire("TRADE_SHOW")
+    eq(b.shown, false)
+    click() click()
+    drain()
+    eq(#used, 0)
+    ns.fire("TRADE_CLOSED") ns.fire("MERCHANT_CLOSED")
+    click() click()
+    drain()
+    eq(#used, 0)
+end)
+
+test("Sell all takes twelve stacks at most, and only what a search shows", function()
+    vendorWorld()
+    for slot = 1, 8 do put(2, slot, 50, slot) put(3, slot, 50, slot) end
+    local ns = load()
+    ns.fire("MERCHANT_SHOW")
+    local b = sellAllButton()
+    local function click() b.scripts.OnClick(b, "LeftButton") end
+    click()
+    eq(#ns.SelectedForSale(), 12)
+    timers = {}
+    click()
+    drain()
+    eq(#used, 12)
+    used = {}
+    ns.Refresh()
+    MilkMoneySorter.search:SetText("bandage") MilkMoneySorter.search.scripts.OnTextChanged(MilkMoneySorter.search)
+    click()
+    for _, row in ipairs(ns.SelectedForSale()) do eq(row.name, "Silk Bandage") end
+    timers = {}
+    click()
+    drain()
+    for _, slot in ipairs(used) do eq(slot, "1:1") end
+    MilkMoneySorter.search:SetText("") MilkMoneySorter.search.scripts.OnTextChanged(MilkMoneySorter.search)
+    -- a match far down the list, past where a sale would be full, is still found
+    define(71, "Tiny Pebble", 15, 0, 1, 1)
+    put(1, 3, 71, 1)
+    for slot = 1, 8 do put(2, slot, 50, slot) put(3, slot, 50, slot) end  -- more than a sale takes, again
+    ns.db.sortBy = "value"
+    ns.Refresh()
+    MilkMoneySorter.search:SetText("pebble") MilkMoneySorter.search.scripts.OnTextChanged(MilkMoneySorter.search)
+    click()
+    eq(#ns.SelectedForSale(), 1) eq(ns.SelectedForSale()[1].name, "Tiny Pebble")
+end)
+
 -- The loot history and stats ------------------------------------------------------------------------
 local SPELL_NAMES = { [8613] = "Skinning", [2575] = "Mining", [2366] = "Herb Gathering", [3365] = "Opening",
     [1804] = "Pick Lock", [921] = "Pick Pocket", [13262] = "Disenchant", [99001] = "Mining", [133] = "Fireball" }
@@ -4497,6 +5083,21 @@ test("loot is listed as it is taken, with what it came from", function()
     eq(#ns.history.loot, before) eq(stats(ns).bodies, 4)
 end)
 
+test("the game's functions for using bag items and casting are left alone", function()
+    vendorWorld()
+    UseContainerItem, UseItemByName, UseInventoryItem, CastSpellByName = function() end, function() end,
+        function() end, function() end
+    local functions = { UseContainerItem = UseContainerItem, UseItemByName = UseItemByName,
+        UseInventoryItem = UseInventoryItem, CastSpellByName = CastSpellByName }
+    local bagUse, bagPickup = C_Container.UseContainerItem, C_Container.PickupContainerItem
+    local ns = load()
+    ns.OpenSorter() ns.OpenWindow("overview")
+    -- an addon on any of these can have the game refuse to use an item: learning a recipe, for one
+    eq(C_Container.UseContainerItem, bagUse) eq(C_Container.PickupContainerItem, bagPickup)
+    for name, original in pairs(functions) do eq(_G[name], original) end
+    UseContainerItem, UseItemByName, UseInventoryItem, CastSpellByName = nil, nil, nil, nil
+end)
+
 test("skinning, mining, herbs, chests, lockboxes, fishing and pockets are told apart", function()
     local ns = lootWorld()
     local function one(spell, guid, id, count)
@@ -4525,9 +5126,19 @@ test("skinning, mining, herbs, chests, lockboxes, fishing and pockets are told a
     eq(one(nil, "Item-1-0-2", 6450), "container")           -- a clam is no lockbox
     cast(ns, 13262)
     eq(one(13262, "Item-1-0-3"), "disenchant")
+    -- where the game can't say what the loot came from, the box locked in the bags is the one being opened
+    C_Item.GetItemIDByGUID = function() return nil end
+    eq(one(nil, "Item-1-0-4", 6450), "container")           -- nothing seen locked
+    put(2, 1, 4634)
+    ns.fire("ITEM_LOCK_CHANGED", 2, 1)                      -- not locked: only put there
+    ns.fire("ITEM_LOCK_CHANGED", 16)                        -- something worn
+    eq(one(nil, "Item-1-0-5", 6450), "container")
+    bags[2][1].isLocked = true
+    ns.fire("ITEM_LOCK_CHANGED", 2, 1)
+    eq(one(nil, "Item-1-0-6", 6450), "lockbox")
     local s = stats(ns)
     eq(s.skins, 1) eq(s.leather, 3) eq(s.veins, 1) eq(s.ore, 2) eq(s.herbs, 1) eq(s.chests, 1)
-    eq(s.catches, 2) eq(s.lockboxes, 1) eq(s.pockets, 1) eq(s.disenchants, 1)
+    eq(s.catches, 2) eq(s.lockboxes, 2) eq(s.pockets, 1) eq(s.disenchants, 1)
     assert(s["value:lockbox"] > 0)
     clock = nil
 end)
@@ -5001,6 +5612,240 @@ test("what's new: once after an update, a welcome on a first install", function(
     ns = load({ version = 4, whatsNew = false })
     ns.CheckNews()
     eq(MilkMoneyNews, nil)
+end)
+
+test("the Discord button gives the address, selected, to be copied", function()
+    world() haul()
+    MilkMoneyDiscord = nil
+    local ns = load()
+    ns.OpenWindow("overview")
+    local function chipNamed(name)
+        for _, f in ipairs(frames) do
+            if f.kind == "Button" and f.text == name and f.parent == MilkMoneyWindow then return f end
+        end
+        error("no " .. name)
+    end
+    local discord, news = chipNamed("Discord"), chipNamed("What's new")
+    assert(discord.point[2] < news.point[2] - 78)           -- to its left, not over it
+    eq(MilkMoneyDiscord.shown, false)
+    discord.scripts.OnClick(discord)
+    eq(MilkMoneyDiscord.shown, true)
+    local box = MilkMoneyDiscord.box
+    eq(box.text, "https://discord.gg/nvr6Dak3wg")
+    box.text = "https://discord.gg/nv"                      -- typed over by accident
+    box.scripts.OnTextChanged(box, true)
+    eq(box.text, "https://discord.gg/nvr6Dak3wg")
+    box.scripts.OnEscapePressed(box)
+    eq(MilkMoneyDiscord.shown, false)
+    discord.scripts.OnClick(discord)
+    discord.scripts.OnClick(discord)
+    eq(MilkMoneyDiscord.shown, false)                       -- a second press puts it away
+    discord.scripts.OnClick(discord)
+    MilkMoneyWindow:Hide()
+    MilkMoneyWindow.scripts.OnHide(MilkMoneyWindow)
+    eq(MilkMoneyDiscord.shown, false)
+end)
+
+test("Support, at the foot of the menu, invites to the Discord", function()
+    world() haul()
+    local ns = load()
+    ns.OpenWindow("overview")
+    local buttons = {}
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.text == "Support" then buttons[#buttons + 1] = f end
+    end
+    eq(#buttons, 1)                                         -- not also in the list of pages
+    eq(buttons[1].point[1], "BOTTOMLEFT")
+    buttons[1].scripts.OnClick(buttons[1])
+    eq(ns.db.chart.tab, "support")
+    assert(texts():find("Join the Milk Money Discord", 1, true))
+    local box
+    for _, f in ipairs(frames) do
+        if f.kind == "EditBox" and f.parent ~= MilkMoneyDiscord and f.text == "https://discord.gg/nvr6Dak3wg" then
+            box = f
+        end
+    end
+    assert(box, "no address on the page")
+    box.text = ""
+    box.scripts.OnTextChanged(box, true)
+    eq(box.text, "https://discord.gg/nvr6Dak3wg")
+    for _, page in ipairs(ns.pages) do
+        eq(page.foot or false, page.key == "support")
+    end
+end)
+
+test("the Logs page: blocked actions, errors, and a report without names", function()
+    world() haul()
+    clock = 1000000
+    local ns = load(nil, nil, others())
+    local char = ns.CharData()
+    ns.history.log = {}
+    ns.fire("ADDON_ACTION_BLOCKED", "SomeOtherAddon", "UseContainerItem()")
+    eq(#ns.history.log, 0)
+    ns.fire("ADDON_ACTION_BLOCKED", "MilkMoney", "UseContainerItem()")
+    ns.fire("ADDON_ACTION_FORBIDDEN", "MilkMoney", "UseContainerItem()")
+    eq(#ns.history.log, 1) eq(ns.history.log[1].count, 2)   -- the same again is counted on its line
+    -- an error of its own is noted, and still reaches the game's error handler
+    local handled
+    geterrorhandler = function() return function(message) handled = message end end
+    ns.Guard(function() error("broke for " .. char.name) end)()
+    geterrorhandler = nil
+    assert(handled and handled:find("broke for", 1, true))
+    eq(ns.history.log[2].kind, "error")
+    ns.Log("selling", "Light Leather was not sold: it is kept")
+    local report = ns.LogReport()
+    assert(report:find("Milk Money", 1, true) and report:find("UseContainerItem()", 1, true), report)
+    assert(report:find("it is kept", 1, true) and report:find("broke for (character)", 1, true), report)
+    assert(not report:find(char.name, 1, true), report)
+    ns.OpenWindow("logs")
+    assert(texts():find("Value changes and problems Milk Money noticed.", 1, true))
+    local copy
+    for _, f in ipairs(frames) do if f.kind == "Button" and f.text == "Copy report" then copy = f end end
+    copy.scripts.OnClick(copy)
+    eq(copy.text, "Back to the list")
+    local box
+    for _, f in ipairs(frames) do if f.kind == "EditBox" and f.text == ns.LogReport() then box = f end end
+    assert(box, "no report to copy")
+    box.text = ""
+    box.scripts.OnTextChanged(box, true)
+    eq(box.text, ns.LogReport())
+    box.scripts.OnEscapePressed(box)
+    eq(copy.text, "Copy report")
+    for i = 1, 400 do ns.Log("mail", "line " .. i) end
+    eq(#ns.history.log, 300)
+    ns.RefreshWindow()
+    for _, f in ipairs(frames) do
+        if f.scripts.OnMouseWheel and f.shown ~= false then f.scripts.OnMouseWheel(f, -200) end
+    end
+    clock = nil
+end)
+
+test("a row's tooltip says its price and why it is where it is; the window says who last scanned", function()
+    world() haul()
+    clock = 1000000
+    local ns = load()
+    ns.db.maxAge = 1
+    local day = 86400
+    local now = clock
+    Auctionator.API.v1.GetAuctionPriceByItemLink = function() return 10058 end
+    Auctionator.API.v1.GetAuctionAgeByItemLink = function() return 0 end
+    DaylightUI = { AuctionPrices = {
+        Item = function() return 8185, now - day - 3600 end,
+        ScannedAt = function() return now - 2 * 3600 end,
+    } }
+    GetServerTime = function() return now end
+    local row = { link = link(2318), itemID = 2318, count = 1, vendorValue = 8165, quality = 2 }
+    local function said()
+        local out = {}
+        for _, l in ipairs(ns.PriceLines(row)) do out[#out + 1] = strip(l[1]) end
+        return table.concat(out, "\n")
+    end
+    local words = said()
+    assert(words:find("Daylight UI: 81s each, 1 day ago", 1, true), words)
+    assert(not words:find("Auctionator", 1, true), words)   -- only the addon in use
+    assert(words:find("This stack at auction, less 5%: 77s", 1, true), words)
+    assert(words:find("This stack at a vendor: 81s", 1, true), words)
+    assert(words:find("Vendor: it pays at least as much as the auction would.", 1, true), words)
+    ns.db.source = "auctionator"
+    words = said()
+    assert(words:find("Auctionator: 1g each, today", 1, true), words)
+    assert(words:find("Auction: it earns 13s more than a vendor.", 1, true), words)
+    ns.db.minGain = 2000
+    assert(said():find("under your minimum of 20s", 1, true), said())
+    ns.db.minGain = 0
+    Auctionator.API.v1.GetAuctionAgeByItemLink = function() return 4 end
+    words = said()
+    assert(words:find("4 days ago (too old)", 1, true), words)
+    assert(words:find("the auction price is older than your 1 day limit", 1, true), words)
+    Auctionator.API.v1.GetAuctionPriceByItemLink = function() return nil end
+    assert(said():find("no auction price was found", 1, true), said())
+    row.noAuction = true
+    assert(said():find("it can't be auctioned", 1, true), said())
+    assert(not said():find("Soulbound", 1, true), said())   -- some other reason
+    row.soulbound = true
+    assert(said():find("it can't be auctioned. Soulbound", 1, true), said())
+    local red
+    for _, l in ipairs(ns.PriceLines(row)) do red = red or l[1]:find("|cffe0574aSoulbound|r", 1, true) end
+    assert(red, "not in red")
+    row.noAuction, row.soulbound = nil, nil
+    ns.db.sorted[2318] = "vendor"
+    assert(said():find("Here because you put it here.", 1, true), said())
+    ns.db.sorted[2318] = nil
+
+    -- the bottom left: the addon in use and its own last scan
+    ns.db.source = "auto"
+    ns.history.priceTimes, ns.history.auctionatorAt = {}, now - 3 * day  -- Daylight UI has scanned since
+    local at, source = ns.LastPriceScan()
+    eq(at, now - 2 * 3600) eq(source.key, "daylight")
+    ns.OpenSorter()
+    local line
+    for _, f in ipairs(frames) do if f.scripts.OnUpdate and f.draw then line = f end end
+    local function reads(want)
+        line.draw()
+        eq(line.text.text, want)
+    end
+    reads("Daylight UI last scanned 2 hours ago")
+    eq(line.old.text, "outdated") eq(line.old.shown, false)
+    DaylightUI.AuctionPrices.ScannedAt = function() return clock - 3 * 3600 end
+    line.draw()
+    eq(line.old.shown, false)                               -- three hours is not yet over three hours
+    DaylightUI.AuctionPrices.ScannedAt = function() return clock - 3 * 3600 - 1 end
+    line.draw()
+    eq(line.old.shown, true)
+    DaylightUI.AuctionPrices.ScannedAt = function() return clock - 30 end
+    reads("Daylight UI last scanned just now")
+    clock = clock + 5 * 60
+    now = clock
+    DaylightUI.AuctionPrices.ScannedAt = function() return clock - 5 * 60 end
+    reads("Daylight UI last scanned 5 min ago")
+    DaylightUI.AuctionPrices.ScannedAt = function() return clock - 3600 end
+    reads("Daylight UI last scanned 1 hour ago")
+    DaylightUI.AuctionPrices.ScannedAt = function() return clock - day end
+    reads("Daylight UI last scanned 1 day ago")
+    DaylightUI.AuctionPrices.ScannedAt = function() return clock - 3 * day end
+    reads("Daylight UI last scanned 3 days ago")
+    DaylightUI.AuctionPrices.ScannedAt = function() return nil end
+    ns.history.auctionatorAt, Auctionator.SavedState = nil, nil        -- and Auctionator can't say either
+    reads("Daylight UI: last scan time unknown")
+    eq(line.old.shown, false)
+    line.scripts.OnUpdate(line, 11)                         -- it keeps itself up to date
+    DaylightUI = nil
+    ns.history.auctionatorAt = nil
+    Auctionator.SavedState = { TimeOfLastBrowseScan = clock - 3 * day }
+    reads("Auctionator last scanned 3 days ago")            -- before it noted any: when its last scan began
+    Auctionator = nil
+    reads("No price addon found")
+    GetServerTime, clock = nil, nil
+end)
+
+test("Auctioneer says when it last scanned: it counts for the default and shows in the window", function()
+    world() haul()
+    clock = 1000000
+    auctionator({ [2318] = 40 }, { [2318] = 0 })
+    local stats = { LastScan = clock - 90, LastFullScan = clock - 5000 }
+    AucAdvanced = { API = { GetMarketValue = function() return 90 end },
+        Scan = { GetScanStats = function() return stats end } }
+    local ns = load()
+    ns.history.auctionatorAt, ns.history.priceTimes, Auctionator.SavedState = clock - 600, {}, nil
+    local at, source = ns.LastPriceScan()
+    eq(source.key, "auctioneer") eq(at, clock - 90)
+    eq(ns.AuctionPrice(link(2318), 2318), 90)
+    ns.history.auctionatorAt = clock - 10                   -- Auctionator since then
+    eq(ns.SourceInUse().key, "auctionator")
+    ns.db.source = "auctioneer"
+    ns.OpenSorter()
+    assert(texts():find("Auctioneer last scanned 1 min ago", 1, true))
+    ns.db.source = "auto"
+    -- it can't say: behind one that can, and ahead of Auctionator when neither does
+    stats = nil
+    eq(ns.SourceInUse().key, "auctionator")
+    ns.history.auctionatorAt = nil
+    eq(ns.SourceInUse().key, "auctioneer")
+    AucAdvanced.Scan.GetScanStats = function() error("not loaded") end
+    eq(ns.LastPriceScan(), nil)
+    AucAdvanced.Scan = nil
+    eq(ns.SourceInUse().key, "auctioneer")
+    AucAdvanced, clock = nil, nil
 end)
 
 test("the last loot: a kill, several corpses, a node, a quest, coin on its own", function()

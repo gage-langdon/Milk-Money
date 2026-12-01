@@ -323,11 +323,11 @@ local events = {
 
 local frame = CreateFrame("Frame")
 ns.pendingFrame = frame
-frame:SetScript("OnEvent", function(_, event)
+frame:SetScript("OnEvent", ns.Guard(function(_, event)
     if ns.char then
         events[event]()
     end
-end)
+end))
 if C_AuctionHouse and C_AuctionHouse.GetOwnedAuctionInfo then
     for event in pairs(events) do
         pcall(frame.RegisterEvent, frame, event)

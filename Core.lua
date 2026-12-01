@@ -43,6 +43,7 @@ ns.defaults = {
     guideHold = true,         -- hold back items a RestedXP guide still needs
     panelLastLoot = true,     -- the panel shows what the last loot was worth
     panelSession = true,      -- the panel shows what this character earned since logging in
+    panelDungeon = true,      -- the panel shows the gain or loss of the dungeon you are in, or just left
     -- display
     parts = { gold = true, vendor = true, pending = true, mail = true, auction = true },
     shown = true,
@@ -166,10 +167,10 @@ function ns.QueueRefresh(delay)
         return
     end
     queued = true
-    C_Timer.After(delay or 0.2, function()
+    C_Timer.After(delay or 0.2, ns.Guard(function()
         queued = false
         ns.Refresh()
-    end)
+    end))
 end
 
 function ns.Refresh()
@@ -240,6 +241,7 @@ local function worldChanged()
 end
 function handlers.PLAYER_ENTERING_WORLD(isLogin, isReload)
     ns.EnterSession(isLogin, isReload)
+    ns.CheckDungeon()
     worldChanged()
 end
 handlers.GAME_RULES_CHANGED = worldChanged
@@ -258,9 +260,9 @@ function handlers.ITEM_DATA_LOAD_RESULT(itemID)
 end
 handlers.GET_ITEM_INFO_RECEIVED = handlers.ITEM_DATA_LOAD_RESULT
 
-frame:SetScript("OnEvent", function(_, event, ...)
+frame:SetScript("OnEvent", ns.Guard(function(_, event, ...)
     handlers[event](...)
-end)
+end))
 for event in pairs(handlers) do
     pcall(frame.RegisterEvent, frame, event)  -- not every client knows every event
 end

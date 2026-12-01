@@ -238,11 +238,11 @@ local events = {
 
 local frame = CreateFrame("Frame")
 ns.salesFrame = frame
-frame:SetScript("OnEvent", function(_, event)
+frame:SetScript("OnEvent", ns.Guard(function(_, event)
     if ns.db then
         events[event]()
     end
-end)
+end))
 for event in pairs(events) do
     pcall(frame.RegisterEvent, frame, event)
 end

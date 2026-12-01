@@ -59,14 +59,14 @@ end
 
 -- Old or missing prices -------------------------------------------------------------------------
 
--- No price addon at all: auction values can't be known. Once a day per character, a little after login.
-function ns.CheckPriceAddon(now)
-    now = now or time()
+-- No price addon at all: auction values can't be known. Said once each login, a little after it; a /reload is
+-- not another one.
+function ns.CheckPriceAddon()
     local s = ns.db
-    if not s.addonHint or s.mode == "vendor" or #ns.AvailableSources() > 0 or now - (ns.char.addonHintAt or 0) < DAY then
+    if not s.addonHint or s.mode == "vendor" or #ns.AvailableSources() > 0 or ns.char.addonHinted then
         return
     end
-    ns.char.addonHintAt = now
+    ns.char.addonHinted = true
     ns.Toast({
         kind = "info", icon = "Interface\\Icons\\INV_Misc_QuestionMark",
         title = "Milk Money needs a price addon",
@@ -80,9 +80,14 @@ function ns.NoScanYet()
     return r ~= nil and ns.db.mode ~= "vendor" and #ns.AvailableSources() > 0 and r.asked >= 3 and r.priced * 4 < r.asked
 end
 
--- How old, in days, the auction prices of the counted items in the bags are: the middle one. nil when there is
--- nothing to go on, or no price addon keeps ages. Prices the addon hasn't seen, or not for 21 days, count as 21.
-function ns.PriceAge()
+-- How old, in whole days, the auction prices are: the time since the price addon in use last scanned. Where it
+-- can't say when that was, the middle age of the counted items' prices in the bags, a price it hasn't seen, or not
+-- for 21 days, counting as 21. nil when there is nothing to go on either way.
+function ns.PriceAge(now)
+    local at = ns.LastPriceScan()
+    if at then
+        return math.floor(math.max(0, (now or time()) - at) / DAY)
+    end
     if not (ns.AgeSource() and ns.result) then
         return nil
     end
@@ -113,7 +118,7 @@ function ns.CheckPriceAge(now)
         })
         return
     end
-    local age = ns.PriceAge()
+    local age = s.mode ~= "vendor" and ns.PriceAge(now)
     if age and age >= s.scanAge then
         ns.char.remindedAt = now
         ns.Toast({
@@ -134,13 +139,3 @@ function ns.StartAlerts()
         ns.CheckPriceAge()
     end)
 end
-
--- Opening the auction house counts as a reminder: no need to be told again soon after.
-local frame = CreateFrame("Frame")
-ns.alertsFrame = frame
-frame:SetScript("OnEvent", function()
-    if ns.char then
-        ns.char.remindedAt = time()
-    end
-end)
-pcall(frame.RegisterEvent, frame, "AUCTION_HOUSE_SHOW")

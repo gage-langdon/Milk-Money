@@ -24,6 +24,7 @@ function ns.LoadHistory(saved)
     data.loot = ns.LoadLootLog(data.loot)
     data.spends = ns.LoadSpends(data.spends)
     data.priceTimes = ns.LoadPriceTimes(data.priceTimes)
+    data.log = ns.LoadLog(data.log)
     data.ownGold = ns.LoadOwnGold(data.ownGold)
     for key, char in pairs(data.chars) do
         if type(char) ~= "table" then
@@ -43,6 +44,10 @@ function ns.LoadHistory(saved)
             char.farm = ns.LoadFarm(char.farm)
             char.stats = ns.LoadStats(char.stats)
             char.itemTotals = ns.LoadItemTotals(char.itemTotals)
+            char.adjusts = ns.LoadAdjusts(char.adjusts)
+            if type(char.held) ~= "table" then
+                char.held = nil
+            end
         end
     end
     return data
@@ -134,9 +139,9 @@ local function dayStart(char, today)
     for i = ns.db.record and #(char.samples or {}) or 0, 1, -1 do
         local sample = char.samples[i]
         if dayName(sample[1]) < today then
-            return sample[3]
+            return sample[3] + ns.Restated(char, sample[1])
         end
-        first = sample[3]
+        first = sample[3] + ns.Restated(char, sample[1])
     end
     return first
 end
@@ -175,7 +180,8 @@ end
 -- session works in, so that what is saved at a reload is up to date.
 function ns.EnterSession(isLogin, isReload)
     if isLogin then
-        ns.char.session = nil
+        ns.char.session, ns.char.dungeon = nil, nil
+        ns.char.addonHinted, ns.char.addonHintAt = nil, nil  -- addonHintAt: from when it was once a day
     elseif isReload and not ns.session.base then
         local kept = ns.char.session
         if type(kept) == "table" and type(kept.base) == "table" and type(kept.last) == "table" then
@@ -184,19 +190,70 @@ function ns.EnterSession(isLogin, isReload)
     end
 end
 
--- How much net worth (gold and everything unsold) has changed. kind: "today" or "session". Because it adds up
--- characters, what moves between them is neither gained nor lost.
+-- This dungeon: from going in until AFTER seconds past coming out, so that what is sold or picked up just after
+-- still counts. Going back into the same one within that time (after dying, say) carries it on. Kept per
+-- character, so a /reload carries it on too.
+local AFTER = 5 * 60
+
+function ns.Dungeon()
+    local run = ns.char and ns.char.dungeon
+    if type(run) ~= "table" or type(run.last) ~= "table" then
+        return nil
+    end
+    if run.left and time() - run.left > AFTER then
+        ns.char.dungeon = nil
+        return nil
+    end
+    return run
+end
+
+-- Where everyone stood going in: noted once there is a settled look to go by.
+local function startRun(run)
+    if not run.base and ns.session.base and ns.result and ns.result.pending == 0 then
+        run.base, run.at = worthNow(true, ns.CharData().group), time()
+    end
+end
+
+-- Called each time the world is entered: going into or out of a dungeon is a loading screen.
+function ns.CheckDungeon()
+    if not IsInInstance then
+        return
+    end
+    local inside, kind = IsInInstance()
+    local run = ns.Dungeon()
+    if inside and kind == "party" then
+        local name = GetInstanceInfo and GetInstanceInfo() or "Dungeon"
+        if not run or run.name ~= name then
+            run = { name = name, last = {} }
+            ns.char.dungeon = run
+        end
+        run.left = nil
+        startRun(run)
+    elseif run and not run.left then
+        run.left = time()
+    end
+end
+
+-- How much net worth (gold and everything unsold) has changed. kind: "today", "session" or "dungeon". Because it
+-- adds up characters, what moves between them is neither gained nor lost.
 function ns.NetChange(kind, allChars, group)
-    local base = ns.session.base
+    local base, lasts = ns.session.base, ns.session.last
+    if kind == "dungeon" then
+        local run = ns.Dungeon()
+        base, lasts = run and run.base, run and run.last
+    end
     local cache = kind .. (allChars and tostring(group) or ns.CharKey())
     -- what to show while it can't be counted: just logged in, or items still loading would look like a loss
     local function standing()
-        local last = ns.session.last and ns.session.last[cache]
+        local last = lasts and lasts[cache]
         if last then
             return last
         end
         if kind == "today" then
             return savedToday(allChars, group)
+        end
+        if kind == "dungeon" then
+            return 0
         end
         return ns.session.resume and ns.session.resume.last[cache] or 0  -- after a reload
     end
@@ -206,7 +263,7 @@ function ns.NetChange(kind, allChars, group)
     local change, today = 0, dayName(time())
     for key, total in pairs(worthNow(allChars, group)) do
         local from
-        if kind == "session" then
+        if kind ~= "today" then
             base[key] = base[key] or total
             from = base[key]
         else
@@ -214,8 +271,198 @@ function ns.NetChange(kind, allChars, group)
         end
         change = change + total - (from or total)
     end
-    ns.session.last[cache] = change
+    lasts[cache] = change
     return change
+end
+
+-- Leaving items out of the total ----------------------------------------------------------------------
+--
+-- Moving an item to Keep takes it out of the sum. That is no loss. What was recorded stays as it was, since the
+-- item may well have been worth that then. Instead the change is noted beside it (char.adjusts), and every gain
+-- or loss worked out from an earlier figure leaves it aside: today, this session, and the change over a longer
+-- time. The chart marks it. char.held remembers, for each item in the bags, what it added at the last look and
+-- when how many of it arrived (lots), so that something looted after a figure was taken is not left out of that
+-- comparison twice. Counting an item again does the reverse. Both are saved, so a character also hears of what
+-- another one chose to keep.
+
+local MOST_LOTS = 40
+local MOST_ADJUSTS = 300
+
+-- How many of the units in the bags now were there at a time.
+local function heldAt(lots, t)
+    local n = 0
+    for _, lot in ipairs(lots) do
+        if lot[1] <= t then
+            n = n + lot[2]
+        end
+    end
+    return n
+end
+
+-- The lots brought to a new total: what is gone is taken from the newest.
+local function relot(lots, total, now)
+    local have = 0
+    for _, lot in ipairs(lots) do
+        have = have + lot[2]
+    end
+    if total > have then
+        lots[#lots + 1] = { now, total - have }
+        if #lots > MOST_LOTS then
+            local oldest = table.remove(lots, 1)
+            lots[1][2] = lots[1][2] + oldest[2]
+        end
+    end
+    while have > total and #lots > 0 do
+        local lot = lots[#lots]
+        local gone = math.min(lot[2], have - total)
+        lot[2], have = lot[2] - gone, have - gone
+        if lot[2] == 0 then
+            lots[#lots] = nil
+        end
+    end
+    return lots
+end
+
+-- What an adjustment's units that were there at a time added to the sum then: to vendor, to auction.
+local function share(change, t)
+    local n = t and math.min(change.n, heldAt(change.lots, t)) or 0
+    if n <= 0 then
+        return 0, 0
+    end
+    local part = change.part
+    return math.floor(part.vendor * n / part.n + 0.5), math.floor(part.auction * n / part.n + 0.5)
+end
+
+-- What to add to a character's figure from a time, so that it compares with figures after the changes since.
+function ns.Restated(char, t)
+    local sum = 0
+    for _, change in ipairs(char and char.adjusts or {}) do
+        if change.t > t then
+            local vendor, auction = share(change, t)
+            sum = sum + change.sign * (vendor + auction)
+        end
+    end
+    return sum
+end
+
+-- The same for the characters whose samples are given, from where their lines stand at a time: what the changes
+-- since then moved, which is neither gained nor lost.
+function ns.RestatedLists(lists, from)
+    local sum = 0
+    for _, char in pairs(ns.history.chars) do
+        for _, samples in ipairs(lists) do
+            if samples == char.samples and #samples > 0 then
+                sum = sum + ns.Restated(char, ns.ValueAt(samples, from, 1))
+            end
+        end
+    end
+    return sum
+end
+
+-- The changes of those characters in a time, oldest first: { t, sign, name, n, copper }.
+function ns.ValueChanges(lists, from, to)
+    local out = {}
+    for _, char in pairs(ns.history.chars) do
+        for _, samples in ipairs(lists) do
+            if samples == char.samples then
+                for _, change in ipairs(char.adjusts or {}) do
+                    if change.t > from and change.t <= to then
+                        local vendor, auction = share(change, change.t)
+                        out[#out + 1] = { t = change.t, sign = change.sign, name = change.name, n = change.n,
+                            copper = vendor + auction }
+                    end
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.t ~= b.t then
+            return a.t < b.t
+        end
+        return tostring(a.name) < tostring(b.name)
+    end)
+    return out
+end
+
+function ns.LoadAdjusts(saved)
+    local out = {}
+    for _, c in ipairs(type(saved) == "table" and saved or {}) do
+        if type(c) == "table" and type(c.t) == "number" and type(c.n) == "number" and type(c.sign) == "number"
+            and type(c.lots) == "table" and type(c.part) == "table" and type(c.part.n) == "number" and c.part.n > 0
+            and type(c.part.vendor) == "number" and type(c.part.auction) == "number" then
+            out[#out + 1] = c
+        end
+    end
+    return out
+end
+
+-- units of an item left the sum (sign -1) or came back into it (sign 1). part: what part.n of them added.
+local function adjust(char, name, lots, units, part, sign, now)
+    local copy = {}
+    for i, lot in ipairs(lots) do
+        copy[i] = { lot[1], lot[2] }
+    end
+    local change = { t = now, sign = sign, name = name, n = units, lots = copy,
+        part = { n = part.n, vendor = part.vendor, auction = part.auction } }
+    local vendor, auction = share(change, now)
+    if vendor + auction <= 0 then
+        return
+    end
+    char.adjusts = char.adjusts or {}
+    table.insert(char.adjusts, change)
+    while #char.adjusts > MOST_ADJUSTS do
+        table.remove(char.adjusts, 1)
+    end
+    -- where today and the session started: figures only for comparing with now
+    if char.dayBase then
+        local v, a = share(change, char.dayBase.at)
+        char.dayBase.total = char.dayBase.total + sign * (v + a)
+    end
+    local session = ns.session.base and ns.session or ns.session.resume
+    local key = ns.CharKey()
+    if session and session.base[key] then
+        local v, a = share(change, session.at)
+        session.base[key] = session.base[key] + sign * (v + a)
+    end
+    local run = ns.Dungeon()
+    if run and run.base and run.base[key] then
+        local v, a = share(change, run.at)
+        run.base[key] = run.base[key] + sign * (v + a)
+    end
+    ns.Log("value", ("%s: %s x%d"):format(sign < 0 and "Left out of the total" or "Counted again",
+        tostring(name or "an item"), units), vendor + auction)
+end
+
+local function reconcile(now)
+    local char = ns.CharData()
+    local before, after = char.held, {}
+    if not before then
+        -- the first look that notes this: starting figures from before it are taken to have had what is here now
+        local session = ns.session.base and ns.session or ns.session.resume
+        if char.dayBase then
+            char.dayBase.at = char.dayBase.at or now
+        end
+        if session then
+            session.at = session.at or now
+        end
+    end
+    for itemID, entry in pairs(ns.result.worth) do
+        local was = before and before[itemID]
+        local lots = was and was.lots or {}
+        if was then
+            -- moved: fewer counted and more left out, or the other way round. Loot and sales change only one.
+            local out = math.min(entry.left.n - was.left.n, was.counted.n - entry.counted.n)
+            local back = math.min(was.left.n - entry.left.n, entry.counted.n - was.counted.n)
+            if out > 0 then
+                adjust(char, entry.name, lots, out, was.counted, -1, now)
+            elseif back > 0 then
+                adjust(char, entry.name, lots, back, was.left, 1, now)
+            end
+        end
+        after[itemID] = { counted = entry.counted, left = entry.left,
+            lots = relot(lots, entry.counted.n + entry.left.n, now) }
+    end
+    char.held = after
 end
 
 -- At the first settled look: where everyone stands as the session starts, and, once a day, where this character
@@ -225,15 +472,19 @@ local function noteStarts()
         local resume = ns.session.resume
         ns.session.resume = nil
         if resume then
-            ns.session.base, ns.session.last = resume.base, resume.last
+            ns.session.base, ns.session.last, ns.session.at = resume.base, resume.last, resume.at
         else
-            ns.session.base, ns.session.last = worthNow(true, ns.CharData().group), {}
+            ns.session.base, ns.session.last, ns.session.at = worthNow(true, ns.CharData().group), {}, time()
         end
-        ns.char.session = { base = ns.session.base, last = ns.session.last }
+        ns.char.session = { base = ns.session.base, last = ns.session.last, at = ns.session.at }
+    end
+    local run = ns.Dungeon()
+    if run then
+        startRun(run)
     end
     local char, today = ns.CharData(), dayName(time())
     if not char.dayBase or char.dayBase.day ~= today then
-        char.dayBase = { day = today, total = dayStart(char, today) or ns.Sum(ns.OwnAmounts()) }
+        char.dayBase = { day = today, total = dayStart(char, today) or ns.Sum(ns.OwnAmounts()), at = time() }
     end
 end
 
@@ -241,6 +492,7 @@ end
 function ns.Sample()
     if loginAt and ns.result.pending == 0 and time() - loginAt >= SETTLE then
         ns.RememberAmounts()
+        reconcile(time())          -- first: a new day's start takes what this notes into account
         noteStarts()
         if ns.db.record then
             ns.AddSample(ns.CharData().samples, ns.CurrentSample(time()))
@@ -254,7 +506,7 @@ function ns.ClearHistory()
     end
     ns.history.transit = {}
     ns.history.loot, ns.history.statsSince, ns.history.ownGold = {}, nil, {}
-    ns.history.spends = {}
+    ns.history.spends, ns.history.log = {}, {}
     ns.Identify()
     ns.RefreshWindow()
 end

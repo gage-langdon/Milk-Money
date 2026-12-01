@@ -37,9 +37,10 @@ local VIEWS = {
         heading = "Best mobs and nodes", bar = "each",
         columns = {
             { key = "name", label = "Mob or node", x = 10, width = 176, left = true },
-            { key = "zone", label = "Zone", x = 190, width = 138, left = true,
+            { key = "zone", label = "Zone", x = 190, width = 124, left = true,
               help = "Where it was looted: the zone, dungeon or other place with most of its loot." },
-            { key = "n", label = "Looted", x = 330, width = 46, help = "How many were looted: kills, and nodes gathered." },
+            { key = "n", label = "Looted", x = 316, width = 60,
+              help = "How many were looted: kills, and nodes gathered. Bosses and rares are marked." },
             { key = "coin", label = "Coin", x = 380, width = 66, help = "Gold looted from them." },
             { key = "items", label = "Items", x = 450, width = 70,
               help = "What their items would sell for, by your price settings. Skinning a corpse adds to it." },
@@ -118,6 +119,13 @@ function ns.FarmPageData(o, now)
     return d
 end
 
+local TAGS = { boss = "|cffe0574aboss|r", rare = "|cff5fa8e8rare|r" }
+local function tagged(tag)
+    return TAGS[tag] and (TAGS[tag] .. " ") or ""
+end
+
+local tables = {}  -- "zones", "mobs" -> that page's table
+
 -- A page of one kind: "zones" or "mobs". Each keeps its own state, and its own sort order.
 local function makePage(kind)
     local page, data, height = nil, nil, 600
@@ -153,9 +161,18 @@ local function makePage(kind)
         column.textual = column.key == "name" or column.key == "zone" or nil
         column.filter = FILTERS[column.key]
     end
+    if kind == "mobs" then
+        -- filtered by zone, a mob is listed under every zone it was looted in, as in a zone's best mobs
+        for _, column in ipairs(VIEWS[kind].columns) do
+            if column.key == "zone" then
+                column.any = function(row) return row.seen end
+            end
+        end
+    end
     local sorting = ui.table(kind, { columns = VIEWS[kind].columns, setting = SORT, default = VIEWS[kind].bar,
         search = function(row) return row.name, row.zone or "" end,
         changed = function() ui.refresh() end })
+    tables[kind] = sorting
 
     -- The strip ----------------------------------------------------------------------------------------
 
@@ -264,7 +281,7 @@ local function makePage(kind)
         elseif key == "time" then
             return ns.FormatPlayed(value)
         elseif key == "n" then
-            return tostring(value)
+            return tagged(row.tag) .. value
         elseif key == "each" then
             return ui.unitMoney(value)  -- small: keep the copper
         end
@@ -306,8 +323,8 @@ local function makePage(kind)
         ui.fill(r.bar, C.gold)
         r:SetScript("OnClick", function(self)
             if view() == "zones" and self.row then
-                ui.chart().farmZone = self.row.name
-                ui.refresh()
+                ui.chart().farmZone = self.row.name  -- the one in detail on coming back
+                ns.ShowZoneMobs(self.row.name)
             end
         end)
         tbl.rows[i] = r
@@ -341,6 +358,15 @@ local function makePage(kind)
             end)
             ui.tip(tbl.quests, "Include quests", "Counts quest gold in the zone where each quest was handed in.")
         end
+        if kind == "mobs" then
+            tbl.zone = ui.chip(p, "All zones", 176, 18)
+            tbl.zone:SetPoint("TOPRIGHT", -252, -4)
+            tbl.zone.label:SetWidth(166)
+            tbl.zone.label:SetWordWrap(false)
+            tbl.zone.zoneFilter = true
+            tbl.zone:SetScript("OnClick", function(self) sorting:openMenu(self, sorting.byKey.zone) end)
+            ui.tip(tbl.zone, "Zone", "The mobs and nodes looted in one zone. Their figures cover every zone they were looted in.")
+        end
         tbl.headers = {}  -- column key -> its heading
         for _, column in ipairs(VIEWS[kind].columns) do
             local b = CreateFrame("Button", nil, p)
@@ -366,9 +392,14 @@ local function makePage(kind)
             ui.choose(tbl.quests, withQuests())
         end
         local list = sorting:apply(data.list)
+        if tbl.zone then
+            local zone = sorting.filters.zone
+            tbl.zone:SetText((zone or "All zones") .. "  |cff8a8a84v|r")
+            ui.choose(tbl.zone, zone ~= nil)
+        end
         tbl.clear:SetShown(sorting:active())
         tbl.panel.heading:SetText(v.heading:upper())
-        tbl.hint:SetText(view() == "zones" and "Click a zone to see it, a heading to sort" or "Click a heading to sort")
+        tbl.hint:SetText(view() == "zones" and "Click a zone for its mobs, a heading to sort" or "Click a heading to sort")
         local listed = {}
         for _, column in ipairs(columns) do
             listed[column.key] = true
@@ -585,7 +616,7 @@ local function makePage(kind)
             end
             if mob then
                 row.name:SetText(mob.name)
-                row.value:SetText(ui.unitMoney(mob.each) .. "  |cff8a8a84x" .. mob.n .. "|r")
+                row.value:SetText(ui.unitMoney(mob.each) .. "  " .. tagged(mob.tag) .. "|cff8a8a84x" .. mob.n .. "|r")
                 row.fill:SetWidth(math.max(1, ((W - 10) / 2 - 34) * (top > 0 and mob.each / top or 0)))
             end
         end
@@ -618,6 +649,14 @@ local function makePage(kind)
 
 
     return build, draw, function() return height end
+end
+
+-- The Mobs page showing one zone's, with whatever else narrowed it taken off.
+function ns.ShowZoneMobs(zone)
+    local sorting = tables.mobs
+    sorting:clear()
+    sorting.filters.zone = zone
+    ns.OpenWindow("mobs")
 end
 
 local zonesBuild, zonesDraw, zonesHeight = makePage("zones")

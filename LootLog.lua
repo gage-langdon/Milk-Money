@@ -52,7 +52,7 @@ local SPELLS = { [8613] = "skin", [2575] = "mine", [2366] = "herb", [3365] = "ch
 local CAST_FOR = 12         -- seconds a cast explains the loot window that follows it
 
 local doing, doingAt        -- what the last cast was for, until a loot window takes it
-local opened                -- the item last used from the bags: a box being opened is one
+local opened                -- the lockbox last locked in the bags: the one being opened
 
 local function spellName(id)
     local get = C_Spell and C_Spell.GetSpellName
@@ -115,13 +115,14 @@ function ns.LootKind(guids)
     return cast == "disenchant" and cast or "other"
 end
 
-if hooksecurefunc and C_Container and C_Container.UseContainerItem then
-    hooksecurefunc(C_Container, "UseContainerItem", function(bag, slot)
-        local info = C_Container.GetContainerItemInfo(bag, slot)
-        if info and info.itemID and LOCKBOXES[info.itemID] then
-            opened = info.itemID
-        end
-    end)
+-- A box being opened from the bags is locked while its loot is open. Learned from the game's own news of that,
+-- never by hooking its function for using a bag item: with an addon on that function the game can refuse to use
+-- the item and blame the addon, as when a recipe is learned from the bags.
+function ns.NoteBagLock(bag, slot)
+    local info = slot and C_Container.GetContainerItemInfo(bag, slot)  -- no slot: something worn
+    if info and info.isLocked and info.itemID and LOCKBOXES[info.itemID] then
+        opened = info.itemID
+    end
 end
 
 -- Recording ---------------------------------------------------------------------------------------

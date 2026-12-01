@@ -130,6 +130,23 @@ function ns.Counts(item)
     return item.category ~= "quest" and s.qualities[math.min(item.quality, 5)] and not ns.IsKept(item.itemID)
 end
 
+-- Per item: how many are counted and what they add, and how many are left out (kept, or held for a guide) and what
+-- they would add. History needs both, so that leaving an item out is not taken for a loss.
+local function note(worth, item, side, value, where)
+    local entry = worth[item.itemID]
+    if not entry then
+        entry = { name = item.name, counted = { n = 0, vendor = 0, auction = 0, floor = 0 },
+            left = { n = 0, vendor = 0, auction = 0, floor = 0 } }
+        worth[item.itemID] = entry
+    end
+    local part = entry[side]
+    part.n = part.n + item.count
+    part.floor = part.floor + item.vendor * item.count
+    if where then
+        part[where] = part[where] + value
+    end
+end
+
 -- One bag slot as plain data. Returns nil when there is nothing to value, and true as a second result
 -- when that is only because the item's data has not arrived yet.
 function ns.ReadSlot(bag, slot)
@@ -145,6 +162,7 @@ function ns.ReadSlot(bag, slot)
     if info.hasNoValue then
         item.vendor = 0
     end
+    item.soulbound = info.isBound or nil  -- said apart: one that binds when equipped gives no other sign of it
     item.noAuction = item.noAuction or info.isBound or damaged(bag, slot)
     return item
 end
@@ -154,7 +172,7 @@ function ns.ScanBags()
     -- asked and priced: how many different items were looked up at the price addon, and how many it knew
     -- kept: the stacks the player keeps, with what they would be worth, for the To sell page
     local result = { total = 0, auction = 0, vendor = 0, floor = 0, items = {}, kept = {}, pending = 0, pendingIDs = {},
-        asked = 0, priced = 0 }
+        asked = 0, priced = 0, worth = {} }
     local keptRows = {}
     local guide = ns.GuideSlots()  -- the stacks a RestedXP guide still needs
     local prices, merged = {}, {}
@@ -176,6 +194,7 @@ function ns.ScanBags()
                 end
                 local value, where = ns.StackValue(item, s)
                 result.floor = result.floor + item.vendor * item.count
+                note(result.worth, item, "counted", value, where)
                 if where then
                     result.total = result.total + value
                     result[where] = result[where] + value
@@ -198,7 +217,8 @@ function ns.ScanBags()
                     end
                     item.auction = prices[item.link] or nil
                 end
-                local value = ns.StackValue(item, s)
+                local value, where = ns.StackValue(item, s)
+                note(result.worth, item, "left", value, where)
                 local key = item.link .. (step and "guide" or "kept")
                 local row = keptRows[key]
                 if not row then
@@ -265,7 +285,7 @@ local function sumLines(s, own, combined, count)
     return lines
 end
 
--- The gain or loss of today and of this session. status: good, critical, or even (white).
+-- The gain or loss of today, of this session and of this dungeon. status: good, critical, or even (white).
 local function budgetLines(s)
     local lines = {}
     local group = ns.CharData().group
@@ -278,6 +298,12 @@ local function budgetLines(s)
     if s.panelSession then
         local net = ns.NetChange("session", true, group)
         lines[#lines + 1] = { label = "This session", value = net, signed = true, budget = true, rule = #lines == 0,
+            status = net > 0 and "good" or net < 0 and "critical" or "even" }
+    end
+    local run = s.panelDungeon and ns.Dungeon()
+    if run then
+        local net = ns.NetChange("dungeon", true, group)
+        lines[#lines + 1] = { label = run.left and "Last dungeon" or "This dungeon", value = net, signed = true, budget = true, rule = #lines == 0,
             status = net > 0 and "good" or net < 0 and "critical" or "even" }
     end
     local loot = s.panelLastLoot and ns.LastLoot()

@@ -211,9 +211,10 @@ local function pricingPage()
     choice(page, "Value items at", "mode", "How each item is valued.", function()
         return { { "best", "Auction or vendor, whichever is higher" }, { "auction", "Auction price, else vendor" }, { "vendor", "Vendor price only" } }
     end)
-    choice(page, "Auction prices from", "source", "Automatic uses the most recently updated price of all your price addons. Prices with no date "
-        .. "(TradeSkillMaster, Auctioneer) count only when none has a dated one.", function()
-        local list = { { "auto", "Automatic" } }
+    choice(page, "Auction prices from", "source", "The one price addon in use. The default is the one that saved auction prices most "
+        .. "recently.", function()
+        local usual = ns.DefaultSource()
+        local list = { { "auto", usual and ("Default (" .. usual.label .. ")") or "Default" } }
         for _, source in ipairs(ns.sources) do
             list[#list + 1] = { source.key, source.label .. (source.available() and "" or " (not found)") }
         end
@@ -250,10 +251,10 @@ local function pricingPage()
     slider(page, "A pickup is valuable from", "pickupMin", nil, nil, nil, nil, ns.GainText, nil, PICKUP_STEPS)
     check(page, "Play a sound with it", "toastSound")
     check(page, "Tell me when no price addon is installed", "addonHint",
-        "Once a day. Without Auctionator, TradeSkillMaster, Auctioneer or Daylight UI, items count at vendor prices.")
+        "Once each login. Without Auctionator, TradeSkillMaster, Auctioneer or Daylight UI, items count at vendor prices.")
     check(page, "Remind me to scan when auction prices are missing or old", "scanReminder",
-        "Missing prices are noticed with any price addon. How old they are needs Auctionator or Daylight UI, which remember when they "
-            .. "last saw each price. Shift-drag a pop-up to move them.")
+        "Missing prices are noticed with any price addon. How old they are goes by when the price addon in use last scanned; "
+            .. "TradeSkillMaster doesn't say. Shift-drag a pop-up to move them.")
     slider(page, "Prices are old after", "scanAge", nil, 1, 7, 1, function(v) return v .. (v == 1 and " day" or " days") end)
     slider(page, "Remind me again after", "remindEvery", nil, 1, 12, 1, function(v) return v .. (v == 1 and " hour" or " hours") end)
     button(page, "Show a test pop-up", nil, function()
@@ -307,6 +308,8 @@ local function displayPage()
     check(page, "Show today's gain or loss on the panel", "panelToday")
     check(page, "Show your gain or loss this session", "panelSession",
         "How your net worth has changed since logging in: gold and everything unsold. A /reload carries on. What moves between your characters does not count.")
+    check(page, "Show your gain or loss in a dungeon", "panelDungeon",
+        "How your net worth has changed since going in. It shows in a dungeon and for 5 minutes after leaving.")
     check(page, "Hold back items your RestedXP guide needs", "guideHold",
         "Items the loaded guide's steps still name are not counted, sorted or sold. Without RestedXP this does nothing.")
     check(page, "Show the value of your last loot on the panel", "panelLastLoot",

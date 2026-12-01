@@ -47,17 +47,63 @@ def page(name, w, h, body):
     print(out)
 
 
-page("banner", 1600, 520, """
+# The first image: seen while scrolling, so it says what the addon does, in large words, beside the three views
+# that matter most: the Overview, the sorting window and the panel.
+def offer(n, title, note):
+    return ('<div style="display:flex;align-items:center;gap:18px;height:82px;margin-bottom:12px;padding:0 18px;'
+            'border-radius:16px;background:rgba(255,255,255,.55);box-shadow:0 4px 14px rgba(90,58,40,.14)">'
+            '<span style="flex:none;width:50px;height:50px;border-radius:50%%;background:#5a3a28;color:#f2c14e;'
+            'font:700 27px/1 Arial,sans-serif;font-variant-numeric:lining-nums;display:flex;align-items:center;justify-content:center">%d</span>'
+            '<span><span style="display:block;font-size:29px;font-weight:700;line-height:1.2;color:#4a2e1f">%s</span>'
+            '<span style="display:block;font-size:20px;line-height:1.35;color:#7a553d">%s</span></span></div>') % (n, title, note)
+
+
+OFFERS = "".join(offer(i + 1, title, note) for i, (title, note) in enumerate([
+    ("Know what to vendor or auction", "Your loot is sorted for you"),
+    ("Sell and mail your loot fast", "To a vendor, or onto a letter to your bank alt"),
+    ("See where gold comes and goes", "What you earn and what you spend"),
+    ("Find what pays you most", "Your best zones, mobs and sellers"),
+]))
+
+# The big one: loot counts at once, because the total is gold and items together.
+def term(words, strong=False):
+    return '<span style="padding:7px 15px;border-radius:10px;font-size:27px;font-weight:700;%s">%s</span>' % (
+        'background:#f2c14e;color:#3d2416' if strong else 'background:rgba(251,239,220,.14);color:#fbefdc', words)
+
+
+def sign(mark):
+    return '<span style="font-size:32px;font-weight:700;color:#f2c14e">%s</span>' % mark
+
+
+HERO = ('<div style="height:214px;margin-bottom:16px;padding:18px 22px;border-radius:18px;background:#5a3a28;'
+        'box-shadow:0 10px 26px rgba(60,35,20,.4)">'
+        '<div style="font-size:36px;font-weight:700;line-height:1.22;color:#fbefdc">Watch your net worth grow<br>'
+        'with <span style="color:#f2c14e">every item you loot</span></div>'
+        '<div style="display:flex;align-items:center;gap:11px;margin-top:16px">'
+        + term("Gold") + sign("+") + term("Items") + sign("=") + term("Net worth", True) +
+        '</div><div style="margin-top:9px;font-size:19px;color:#e9cfae">Items count before you sell them</div></div>')
+
+
+# keep: how much of the screenshot's height to show, from its top, in its own pixels
+def view(src, left, top, width, keep=None):
+    w, h = Image.open(os.path.join(HERE, "src", src + ".png")).size
+    return ('<div class="shot" style="position:absolute;left:%dpx;top:%dpx;width:%dpx;height:%dpx;overflow:hidden;'
+            'outline:3px solid rgba(255,255,255,.85);box-shadow:0 22px 48px rgba(60,35,20,.55)">'
+            '<img src="src/%s.png" style="display:block;width:%dpx"></div>'
+            ) % (left, top, width, round((keep or h) * width / w), src, width)
+
+
+page("banner", 1600, 900, """
 <div class="frame"></div>
-<img src="logo.svg" style="position:absolute;left:90px;top:110px;width:300px;height:300px;border-radius:44px;box-shadow:0 14px 34px rgba(90,58,40,.45)">
-<div style="position:absolute;left:450px;top:118px;width:620px">
-  <div class="eyebrow">World of Warcraft addon</div>
-  <h1 style="font-size:96px;margin-top:8px">Milk Money</h1>
-  <div class="rule"></div>
-  <p style="font-size:30px;color:#5a3a28">See what you're worth at a glance.</p>
+<div style="position:absolute;left:60px;top:88px;display:flex;align-items:center;gap:24px">
+  <img src="logo.svg" style="width:122px;height:122px;border-radius:25px;box-shadow:0 10px 24px rgba(90,58,40,.45)">
+  <div>
+    <h1 style="font-size:78px;line-height:1.1">Milk Money</h1>
+    <div style="font-size:24px;font-weight:700;color:#9c6a43;white-space:nowrap">Your personal finance app for Azeroth</div>
+  </div>
 </div>
-<img class="shot" src="src/panel.png" style="position:absolute;right:110px;top:44px;width:331px;height:432px">
-""")
+<div style="position:absolute;left:60px;top:240px;width:610px">""" + HERO + OFFERS + """</div>
+""" + view("overview", 710, 76, 830, 800) + view("sorting", 1078, 506, 480) + view("panel", 708, 298, 420).replace("outline:3px solid rgba(255,255,255,.85);box-shadow:0 22px 48px rgba(60,35,20,.55)", "outline:6px solid #f2c14e;box-shadow:0 0 0 9px #5a3a28,0 0 44px 14px rgba(242,193,78,.65),0 30px 60px rgba(60,35,20,.6)"))
 
 
 # A card: what it is, the headline, the hook, and the screenshot at 1400 wide. points: a row of short promises.
@@ -109,9 +155,9 @@ page("networth", 1600, 1000, """
     <span style="font-family:Georgia,serif;font-size:48px;color:#f2c14e">Your net worth</span>
     <span style="font-size:21px">every coin and every asset</span></div>
 </div>
-<img class="shot" src="src/panel.png" style="position:absolute;right:100px;top:300px;width:429px;height:560px">
-<!-- Last loot, ringed and named: placed from the row's own pixels in the 312 x 407 shot, shown 1.376 times as big -->
-<div style="position:absolute;left:1070px;top:737px;width:431px;height:41px;border:4px solid #f2c14e;border-radius:9px;box-shadow:0 0 0 2px #5a3a28,0 0 26px 6px rgba(242,193,78,.7)"></div>
+<img class="shot" src="src/panel.png" style="position:absolute;right:100px;top:320px;width:429px;height:508px">
+<!-- Last loot, ringed and named: placed from the row's own pixels in the 338 x 400 shot, shown 1.269 times as big -->
+<div style="position:absolute;left:1070px;top:713px;width:431px;height:40px;border:4px solid #f2c14e;border-radius:9px;box-shadow:0 0 0 2px #5a3a28,0 0 26px 6px rgba(242,193,78,.7)"></div>
 <div style="position:absolute;right:100px;width:429px;top:884px;text-align:center;font-size:21px;line-height:1.35;color:#5a3a28"><b style="font-size:15px;letter-spacing:.14em;color:#fbefdc;background:#9c6a43;border-radius:999px;padding:3px 11px;margin-right:9px;vertical-align:2px">NEW</b><b>Last loot:</b> what you just made</div>
 <div style="position:absolute;left:100px;width:860px;top:884px;text-align:center"><span class="hook" style="margin:0">Your bags are gold. Start counting it.</span></div>
 """)
@@ -119,10 +165,12 @@ page("networth", 1600, 1000, """
 
 wide("overview", "Your net worth over time", "Watch what you own grow", "Without it, you only see your coin.",
      ["Gold plus everything unsold", "Every character, one total", "Hour by hour, day by day"])
+wide("stats", "Stats", "Everything you've done, counted", "Every grind adds up.")
 wide("zones", "Zones", "Find your gold mine", "Stop grinding broke zones.")
 wide("mobs", "Mobs", "Know what every kill is worth", "Stop killing for pocket change.")
 wide("spending", "Spending", "Find where your gold leaks", "Repairs. Flights. Fees. All of it.")
 wide("sellers", "Best sellers", "Farm what actually pays", "Stop farming for vendor prices.")
+wide("sorting", "Sell and sort", "Sorted for you, right when you need it", "Nothing sells by itself.")
 wide("items", "Items", "Sell smart. Keep what matters.", "Never vendor a fortune again.")
 
 # The panel's two layouts, last on the page.
@@ -138,8 +186,8 @@ page("layouts", 1600, 960, """
   <h2 class="big" style="margin:10px 0 6px">Your gold, your way</h2>
   <p style="font-size:28px">Show the panel as a list or as a single line.</p>
 </div>
-<img class="shot" src="src/list.png" style="position:absolute;left:624px;top:288px;""" + sized("list", 352) + """">
+<img class="shot" src="src/list.png" style="position:absolute;left:624px;top:306px;""" + sized("list", 352) + """">
 <div style="position:absolute;left:340px;width:230px;top:500px;text-align:right;font-family:Georgia,serif;font-size:38px">A list</div>
-<img class="shot" src="src/line.png" style="position:absolute;left:50px;top:848px;""" + sized("line", 1500) + """">
+<img class="shot" src="src/line.png" style="position:absolute;left:40px;top:848px;""" + sized("line", 1520) + """">
 <div style="position:absolute;left:0;right:0;top:784px;text-align:center;font-family:Georgia,serif;font-size:38px">or a single line</div>
 """)

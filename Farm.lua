@@ -2,7 +2,7 @@
 -- mob or gathered node, with the time spent in each zone.
 --   history.chars[key].farm[day] = {
 --       zones = { [zone name] = { coin, items, quests, time } },
---       mobs = { ["c:<npc id>" or "o:<object id>"] = { name, n = times looted, coin, items,
+--       mobs = { ["c:<npc id>" or "o:<object id>"] = { name, n = times looted, coin, items, tag = "boss", "rare" or nil,
 --                zones = { [zone] = copper looted there, plus one for each time } } },
 --   }
 -- Each day keeps its 20 best zones and 50 best mobs; the rest is dropped when the game loads.
@@ -111,7 +111,8 @@ function ns.LoadFarm(saved)
                         where[row.zone] = 1  -- saved before the zones were tallied
                     end
                     mobs[key] = { name = type(row.name) == "string" and row.name or nil, n = number(row.n),
-                        coin = number(row.coin), items = number(row.items), zones = where }
+                        coin = number(row.coin), items = number(row.items), zones = where,
+                        tag = (row.tag == "boss" or row.tag == "rare") and row.tag or nil }
                 end
             end
             keepTop(zones, ns.TOP_ZONES, zoneKeep)
@@ -160,7 +161,30 @@ function ns.RealName(name)
     return name
 end
 
+-- Bosses and rares: what they drop can't be farmed as other mobs' can, so they are marked. Told by what the game
+-- calls a unit the player targets, hovers or sees. In a dungeon it keeps units from addons: there a boss is the
+-- first corpse with a rare or better item, soon after the game says a boss fight was won.
+local RANKS = { worldboss = "boss", rare = "rare", rareelite = "rare" }
+local BOSS_FOR, BOSS_QUALITY = 5 * 60, 3
+local ranks, rankCount = {}, 0    -- guid -> "boss" or "rare"
+local bossWonAt                   -- a boss fight won whose corpse hasn't been looted yet
+
+local function rank(guid, tag)
+    if not ranks[guid] then
+        if rankCount >= 500 then
+            ranks, rankCount = {}, 0
+        end
+        rankCount = rankCount + 1
+        ranks[guid] = tag
+    end
+end
+
 local function learn(unit)
+    local kind = UnitClassification and plain(UnitClassification(unit))
+    local seen = kind and RANKS[kind] and plain(UnitGUID(unit))
+    if type(seen) == "string" then
+        rank(seen, RANKS[kind])
+    end
     local guid, name = plain(UnitGUID(unit)), ns.RealName(plain(UnitName(unit)))
     if type(guid) == "string" and name and not names[guid] then
         if nameCount >= 500 then
@@ -171,9 +195,35 @@ local function learn(unit)
     end
 end
 
+-- In a dungeon the game keeps units' names from addons, so no mob there can be named as it is met. A creature's
+-- name is then asked for by its number: what the game answers is used, and nothing when it won't say or doesn't
+-- have it yet (it is asked again the next time).
+local byNumber = {}
+
+function ns.CreatureName(key)
+    local id = type(key) == "string" and key:match("^c:(%d+)$")
+    if not id then
+        return nil
+    end
+    if not byNumber[id] and C_TooltipInfo and C_TooltipInfo.GetHyperlink then
+        local ok, name = pcall(function()
+            local data = C_TooltipInfo.GetHyperlink(("unit:Creature-0-0-0-0-%s-0000000000"):format(id))
+            return data and data.lines and data.lines[1] and data.lines[1].leftText
+        end)
+        name = ok and plain(name) or nil
+        if name ~= RETRIEVING_DATA and name ~= RETRIEVING_ITEM_INFO then
+            byNumber[id] = ns.RealName(name)
+        end
+    end
+    return byNumber[id]
+end
+
 local function nameOf(guid, key)
     if names[guid] then
         return names[guid]
+    end
+    if key:sub(1, 2) == "c:" then
+        return ns.CreatureName(key)
     end
     if key:sub(1, 2) == "o:" and castAt and time() - castAt <= NAME_FOR then
         return castName
@@ -198,6 +248,9 @@ local function creditMobs(sources, field, copper, zone)
                 mobs[key] = row
             elseif name then
                 row.name = name
+            end
+            if ranks[source.guid] and row.tag ~= "boss" then
+                row.tag = ranks[source.guid]
             end
             row.zones = row.zones or {}
             row.zones[zone] = (row.zones[zone] or 0) + math.floor(copper * source.share + 0.5) + (counted[source.guid] and 0 or 1)
@@ -370,9 +423,10 @@ local function readWindow()
             w.coin[#w.coin + 1] = { sources = sources, total = total }
         elseif kind == 1 then
             local link = GetLootSlotLink and GetLootSlotLink(slot)
-            local _, _, qty, _, _, locked = GetLootSlotInfo(slot)
+            local _, _, qty, _, quality, locked = GetLootSlotInfo(slot)
             if type(link) == "string" then
-                w.slots[slot] = { link = link, count = type(qty) == "number" and qty > 0 and qty or 1, sources = sources, locked = locked }
+                w.slots[slot] = { link = link, count = type(qty) == "number" and qty > 0 and qty or 1, sources = sources, locked = locked,
+                    quality = plain(quality) }
             end
         end
     end
@@ -513,9 +567,10 @@ function ns.FarmZones(o, now)
     return sorted(kept, o.sort, ns.TOP_ZONES)
 end
 
--- Rows: key, name, zone (where most of it was looted), n (times looted), coin, items, total, each. o.zone: only
--- mobs looted there. Mobs whose name
--- was never seen are left out: a list of "unknown" says nothing.
+-- Rows: key, name, zone (where most of it was looted), seen (all its zones), tag, n (times looted), coin, items,
+-- total, each. o.zone: only
+-- mobs looted there. A creature whose name was never learned is listed by its number (in a dungeon that can be
+-- all of them); a node or chest without a name is left out.
 function ns.FarmMobs(o, now)
     local byKey, rows = {}, {}
     each(o, now, function(entry)
@@ -527,7 +582,13 @@ function ns.FarmMobs(o, now)
                     byKey[key] = row
                     rows[#rows + 1] = row
                 end
+                if not ns.RealName(m.name) then
+                    m.name = ns.CreatureName(key)  -- learned since: kept with the record
+                end
                 row.name = row.name or ns.RealName(m.name)
+                if m.tag and row.tag ~= "boss" then
+                    row.tag = m.tag
+                end
                 row.n, row.coin, row.items = row.n + m.n, row.coin + m.coin, row.items + m.items
                 for zone, v in pairs(m.zones or {}) do
                     row.zones = row.zones or {}
@@ -544,9 +605,11 @@ function ns.FarmMobs(o, now)
                 row.zone, best = zone, total
             end
         end
-        row.zones = nil
+        row.seen, row.zones = row.zones, nil  -- every zone it was looted in, for the zone filter
         row.total = mobTotal(row)
         row.each = row.n > 0 and row.total / row.n or nil
+        local number = row.key:match("^c:(%d+)$")
+        row.name = row.name or number and ("Unnamed mob #" .. number) or nil
         if row.total > 0 and row.name then
             kept[#kept + 1] = row
         end
@@ -643,6 +706,25 @@ function ns.StartLoot()
     end
 end
 
+-- The corpse of the boss just beaten: the first not looted before that holds a rare or better item.
+local function findBoss(w)
+    if not bossWonAt or time() - bossWonAt > BOSS_FOR then
+        return
+    end
+    for _, slot in pairs(w.slots) do
+        if type(slot.quality) == "number" and slot.quality >= BOSS_QUALITY then
+            for _, source in ipairs(slot.sources) do
+                local key = ns.SourceKey(source.guid)
+                if key and key:sub(1, 2) == "c:" and not counted[source.guid] then
+                    rank(source.guid, "boss")
+                    bossWonAt = nil
+                    return
+                end
+            end
+        end
+    end
+end
+
 -- Events ------------------------------------------------------------------------------------------
 
 local events = {
@@ -661,6 +743,7 @@ local events = {
             end
         end
         window.loot.kind = ns.LootKind(guids)
+        findBoss(window)
         -- the corpse in front of the player: its name is known even if it was never targeted
         learn("target")
         learn("mouseover")
@@ -679,6 +762,12 @@ local events = {
         window = nil
     end,
     QUEST_TURNED_IN = function(questID, _, money) questLoot(questID, money) end,
+    ENCOUNTER_END = function(_, _, _, _, success)
+        if plain(success) == 1 then
+            bossWonAt = time()
+        end
+    end,
+    ITEM_LOCK_CHANGED = function(bag, slot) ns.NoteBagLock(bag, slot) end,
     PLAYER_TARGET_CHANGED = function() learn("target") end,
     UPDATE_MOUSEOVER_UNIT = function() learn("mouseover") end,
     NAME_PLATE_UNIT_ADDED = function(unit) if type(unit) == "string" then learn(unit) end end,
@@ -701,11 +790,11 @@ local events = {
 
 local frame = CreateFrame("Frame")
 ns.farmFrame = frame
-frame:SetScript("OnEvent", function(_, event, ...)
+frame:SetScript("OnEvent", ns.Guard(function(_, event, ...)
     if ns.db then
         events[event](...)
     end
-end)
+end))
 for event in pairs(events) do
     pcall(frame.RegisterEvent, frame, event)
 end

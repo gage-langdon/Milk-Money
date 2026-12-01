@@ -277,7 +277,7 @@ local function shortcuts()
         for _, page in ipairs(ns.pages or {}) do
             if page.key == "sell" then
                 items = page
-            else
+            elseif not page.foot and not page.noShortcut then
                 dock[#dock + 1] = dockButton(page)
             end
         end
