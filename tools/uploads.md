@@ -3,6 +3,16 @@
 What was published, newest first, with the changelog that went with it. `tools/upload.py` adds an entry after
 each upload it makes. An upload made any other way has to be added by hand.
 
+## 0.13.1
+
+- Uploaded: 2026-12-05, release, file ID 10072902
+
+### Changelog
+
+- With Auctioneer, the lowest buyout from its latest scan counts, not its market value, and its age is shown.
+- Auction prices now count however old they are. The setting that ignored old prices is gone.
+- With Daylight UI, the last price seen counts, not its usual price.
+
 ## 0.13.0
 
 - Uploaded: 2026-11-30, release, file ID 9943877
