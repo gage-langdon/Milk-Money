@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.1
+
+- With Auctioneer, the lowest buyout from its latest scan counts, not its market value, and its age is shown.
+- Auction prices now count however old they are. The setting that ignored old prices is gone.
+- With Daylight UI, the last price seen counts, not its usual price.
+
 ## 0.13.0
 
 - The panel shows **This dungeon**: your gain or loss while in a dungeon. For 5 minutes after, it reads **Last dungeon**.

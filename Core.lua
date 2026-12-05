@@ -10,7 +10,6 @@ ns.defaults = {
     mode = "best",            -- best, auction, vendor
     reduction = 5,            -- percent taken off auction prices
     minGain = 0,              -- copper a whole stack must earn over a vendor to be worth auctioning
-    maxAge = 0,               -- days; 0 = any age (only for sources that know the age)
     maxMultiple = 0,          -- ignore auction prices above this many times vendor value; 0 = off
     tsmPrice = "DBMarket",
     -- what counts
@@ -95,7 +94,8 @@ ns.Fill = fill
 
 local OLD = { "view", "categories", "hideCopper", "hideEmpty", "showTitle", "heading", "showOther", "scale",
     "fontSize", "background", "panelRate",
-    "sellButton", "sellAttached", "sellPoint", "sortWindow" }
+    "sellButton", "sellAttached", "sellPoint", "sortWindow",
+    "maxAge" }
 
 function ns.LoadSettings(saved)
     local db = type(saved) == "table" and saved or {}

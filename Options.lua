@@ -225,8 +225,6 @@ local function pricingPage()
         0, 75, 1, function(v) return v .. "%" end)
     slider(page, "Only auction when a stack earns more than a vendor by", "minGain",
         "For the whole stack, after the cut. Anything less counts as To vendor.", nil, nil, nil, ns.GainText, nil, ns.GAIN_STEPS)
-    slider(page, "Ignore auction prices older than", "maxAge",
-        "Only for addons that record when they last saw an item (Auctionator, Daylight UI).", 0, 21, 1, offOr("%d days"))
     slider(page, "Ignore auction prices above", "maxMultiple",
         "Leaves out joke listings. Items that vendors do not buy are not affected.", 0, 200, 5, offOr("%d times the vendor price"))
     choice(page, "TSM price", "tsmPrice", "Which TradeSkillMaster price to use.", function()

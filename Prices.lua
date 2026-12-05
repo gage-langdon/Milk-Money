@@ -38,9 +38,65 @@ local function auctionatorSeen(link)
     return ok and at or nil
 end
 
+-- Auctioneer's market value is a figure worked out over many scans. What counts here is the latest: the lowest
+-- buyout each among the auctions its last scan of the item saw. Auctioneer goes through all it has saved for each
+-- item asked about, so an answer is kept until it saves something new.
+local lows, lowsAsOf = {}, nil
+
+-- The lowest buyout each and when it was seen; nil when no listing with a buyout is saved, or none can be asked
+-- for: an item with a random ending that the listings can't be told apart by.
+local function auctioneerLow(link, itemID)
+    local api, const = AucAdvanced.API, AucAdvanced.Const
+    itemID = itemID or (type(link) == "string" and tonumber(link:match("item:(%d+)")))
+    if not (itemID and api.QueryImage and const) then
+        return nil
+    end
+    local suffix
+    if suffixed(link, itemID) then
+        local ok, _, _, ending = pcall(AucAdvanced.DecodeLink, link)
+        if not ok or type(ending) ~= "number" or ending == 0 then
+            return nil
+        end
+        suffix = ending
+    end
+    local stats = AucAdvanced.Scan and AucAdvanced.Scan.GetScanStats
+    local ok, found = pcall(stats or error)
+    local asOf = ok and type(found) == "table" and (found.ImageUpdated or found.LastScan) or nil
+    if asOf ~= lowsAsOf then
+        lows, lowsAsOf = {}, asOf
+    end
+    local key = itemID .. ":" .. (suffix or 0)
+    local low = asOf and lows[key]
+    if low == nil or not asOf then
+        local fine, best = pcall(function()
+            local best
+            for _, auction in ipairs(api.QueryImage({ itemId = itemID, suffix = suffix }) or {}) do
+                local buyout, count = auction[const.BUYOUT], auction[const.COUNT]
+                if type(buyout) == "number" and buyout > 0 and type(count) == "number" and count > 0 then
+                    local each, seenAt = math.ceil(buyout / count), tonumber(auction[const.TIME])
+                    if not best or each < best.each then
+                        best = { each = each, at = seenAt }
+                    elseif each == best.each and seenAt and seenAt > (best.at or 0) then
+                        best.at = seenAt
+                    end
+                end
+            end
+            return best or false
+        end)
+        if not fine then
+            return nil
+        end
+        low = best
+        lows[key] = low
+    end
+    if low then
+        return low.each, low.at
+    end
+end
+
 -- get(link, itemID) returns a price per unit in copper, the age in days when the source tracks it, and the
 -- moment it was seen when that is known.
--- tracksAge: an unknown age means "too old" rather than "no idea".
+-- tracksAge: the addon records when it saw each price. A price counts however old it is.
 ns.sources = {
     {
         key = "auctionator", label = "Auctionator", tracksAge = true,
@@ -109,8 +165,13 @@ ns.sources = {
             return type(at) == "number" and at or nil
         end,
         available = function() return AucAdvanced and AucAdvanced.API and AucAdvanced.API.GetMarketValue ~= nil end,
-        get = function(link)
-            return number(pcall(AucAdvanced.API.GetMarketValue, link))
+        get = function(link, itemID)
+            local each, at = auctioneerLow(link, itemID)
+            if each then
+                local age = at and math.max(0, math.floor((time() - at) / 86400)) or nil
+                return each, age, at
+            end
+            return number(pcall(AucAdvanced.API.GetMarketValue, link))  -- nothing listed: its market value
         end,
     },
     {
@@ -141,13 +202,25 @@ ns.sources = {
                 return nil
             end
             local own = suffixed(link, itemID)
-            local ok, price, seenAt = pcall(DaylightUI.AuctionPrices.Item, own and link or itemID)
+            -- Its Item gives a usual price once a sighting is some hours old; Shown gives the last one seen,
+            -- however old, which is what counts here. Item is asked where Shown has nothing or isn't there.
+            local prices = DaylightUI.AuctionPrices
+            local function look(what)
+                if type(prices.Shown) == "function" then
+                    local ok, price, seenAt = pcall(prices.Shown, what)
+                    if ok and type(price) == "number" then
+                        return ok, price, seenAt
+                    end
+                end
+                return pcall(prices.Item, what)
+            end
+            local ok, price, seenAt = look(own and link or itemID)
             price = number(ok, price)
             if not price then
                 return nil
             end
             if own then
-                local plainOk, plain, plainAt = pcall(DaylightUI.AuctionPrices.Item, itemID)
+                local plainOk, plain, plainAt = look(itemID)
                 if plainOk and plain == price and plainAt == seenAt then
                     return nil
                 end
@@ -244,8 +317,8 @@ function ns.AvailableSources()
     return out
 end
 
--- The price of an item by the addon in use, nil when it has none: { price, source, age, at, stale, used }. stale:
--- older than the player allows, and so not used. at: the moment it was seen, where known.
+-- The price of an item by the addon in use, nil when it has none: { price, source, age, at }. The last price it
+-- has counts, however old: the age is only told. at: the moment it was seen, where known.
 function ns.PriceQuote(link, itemID)
     local source = ns.SourceInUse()
     if not source then
@@ -255,17 +328,14 @@ function ns.PriceQuote(link, itemID)
     if not price then
         return nil
     end
-    age = source.tracksAge and age or nil
-    local limit = ns.db.maxAge
-    local stale = limit > 0 and source.tracksAge and (age == nil or age > limit) or false
-    return { price = price, source = source, age = age, at = age and at or nil, stale = stale, used = not stale }
+    return { price = price, source = source, age = age, at = age and at or nil }
 end
 
--- Price per unit, the source it came from, and whether it is older than the player allows.
+-- Price per unit, the source it came from, and its age in days where known.
 function ns.AuctionPrice(link, itemID)
     local quote = ns.PriceQuote(link, itemID)
-    if quote and quote.used then
-        return quote.price, quote.source, false, quote.age
+    if quote then
+        return quote.price, quote.source, quote.age
     end
 end
 
@@ -316,12 +386,10 @@ function ns.PriceLines(row)
     local vendor = row.vendorValue or 0
     local auctionable = s.mode ~= "vendor" and not row.noAuction
     local quote = auctionable and ns.PriceQuote(row.link, row.itemID) or nil
-    local used = quote and quote.used and quote or nil
     if quote then
-        add(("%s: %s each, %s%s"):format(quote.source.label, money(quote.price), seen(quote),
-            quote.stale and " (too old)" or ""), used and "used" or "price")
+        add(("%s: %s each, %s"):format(quote.source.label, money(quote.price), seen(quote)), "used")
     end
-    local net = used and math.floor(used.price * row.count * (100 - s.reduction) / 100)
+    local net = quote and math.floor(quote.price * row.count * (100 - s.reduction) / 100)
     if net then
         add(("This stack at auction, less %s%%: %s"):format(times(s.reduction), money(net)), "price")
     end
@@ -339,13 +407,9 @@ function ns.PriceLines(row)
         add("Vendor: it can't be auctioned." .. (row.soulbound and " |cffe0574aSoulbound|r" or ""))
     elseif row.quality == 0 then
         add("Vendor: grey junk always is.")
-    elseif not used then
-        if quote then
-            add(("Vendor: the auction price is older than your %s day limit."):format(times(s.maxAge)))
-        else
-            add("Vendor: no auction price was found.")
-        end
-    elseif s.maxMultiple > 0 and each > 0 and used.price > each * s.maxMultiple then
+    elseif not quote then
+        add("Vendor: no auction price was found.")
+    elseif s.maxMultiple > 0 and each > 0 and quote.price > each * s.maxMultiple then
         add(("Vendor: the auction price is over %s times the vendor's."):format(times(s.maxMultiple)))
     elseif s.mode == "auction" then
         add("Auction: auction prices are set to come first.")

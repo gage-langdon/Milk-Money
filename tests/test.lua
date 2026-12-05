@@ -583,15 +583,24 @@ test("prices from Daylight UI", function()
     clock = 1000000
     daylight({ [2318] = 55, [2447] = "error", [6450] = 0 / 0 }, { [2318] = clock - 3 * 86400 - 5 })
     local ns = load()
-    local price, source, stale, age = ns.AuctionPrice(link(2318), 2318)
-    eq(price, 55) eq(source.key, "daylight") eq(stale, false) eq(age, 3)
+    local price, source, age = ns.AuctionPrice(link(2318), 2318)
+    eq(price, 55) eq(source.key, "daylight") eq(age, 3)
     eq(ns.AuctionPrice(link(2318)), 55)                     -- the id read from the link
     eq(ns.AuctionPrice(link(2447), 2447), nil)              -- an error there: unknown
     eq(ns.AuctionPrice(link(6450), 6450), nil)              -- not a number
     eq(ns.AuctionPrice(link(9999), 9999), nil)              -- never seen
-    ns.db.maxAge = 2
-    eq(ns.AuctionPrice(link(2318), 2318), nil)              -- older than allowed
-    ns.db.maxAge = 0
+    -- the last price seen, where Daylight UI can say it, rather than its usual one
+    DaylightUI.AuctionPrices.Shown = function(id)
+        if id == 2318 then return 80, clock - 20 * 86400, true end
+        if id == 2447 then error("broken") end
+        return nil, nil, true
+    end
+    price, source, age = ns.AuctionPrice(link(2318), 2318)
+    eq(price, 80) eq(age, 20)                               -- three weeks old, and it counts
+    eq(ns.AuctionPrice(link(2447), 2447), nil)              -- both fail: unknown
+    DaylightUI.AuctionPrices.Item = function() return 33, clock end
+    eq(ns.AuctionPrice(link(6450), 6450), 33)               -- it has no sighting to show: the other answer
+    eq(ns.AuctionPrice(link(2318), 2318), 80)
     eq(#ns.AvailableSources(), 1)
     DaylightUI.AuctionPrices = nil                          -- its Auction House module is off
     eq(#ns.AvailableSources(), 0)
@@ -645,9 +654,6 @@ test("Daylight UI is the default when it is on, however old its price; the setti
     local price, source = ns.AuctionPrice(link(2318), 2318)
     eq(price, 55) eq(source.key, "daylight")                -- Auctionator's is newer: it is not the one in use
     eq(ns.AuctionPrice(link(2447), 2447), nil)              -- nor does it fill in what Daylight UI hasn't seen
-    ns.db.maxAge = 2
-    eq(ns.AuctionPrice(link(2318), 2318), nil)              -- too old, and no other is asked instead
-    ns.db.maxAge = 0
     ns.db.source = "auctionator"
     eq(ns.AuctionPrice(link(2318), 2318), 40)
     eq(ns.AgeSource().key, "auctionator")
@@ -744,17 +750,65 @@ test("Daylight UI's price changes count again, and its ages drive the reminder",
     clock = nil
 end)
 
-test("old prices", function()
+test("old prices count, however old, and a limit saved earlier is dropped", function()
     world() haul()
-    auctionator({ [2318] = 40, [2447] = 60 }, { [2318] = 9 })
+    auctionator({ [2318] = 40, [2447] = 60 }, { [2318] = 90 })
+    local ns = load({ maxAge = 1, version = 4 })
+    eq(ns.db.maxAge, nil)
+    eq(ns.AuctionPrice(link(2318), 2318), 40)               -- 90 days old
+    eq(ns.AuctionPrice(link(2447), 2447), 60)               -- of unknown age
+end)
+
+test("Auctioneer: the lowest buyout each from the latest listings, and its market value without one", function()
+    world() haul()
+    clock = 1000000
+    Auctionator = nil
+    local day = 86400
+    -- an auction as Auctioneer saves it: { [time seen], [count], [buyout] }
+    local listed = { [2318] = { { clock - 3 * day, 20, 2000 }, { clock - 5 * day, 5, 300 }, { clock - 2 * day, 1, 60 },
+        { clock - day, 4, 0 } }, [2447] = { { clock, 5, 0 } } }
+    local asked, updated, ending = 0, clock - 100, nil
+    AucAdvanced = {
+        Const = { TIME = 1, COUNT = 2, BUYOUT = 3 },
+        API = { GetMarketValue = function() return 90 end,
+            QueryImage = function(query)
+                asked, ending = asked + 1, query.suffix
+                if query.itemId == 6450 then error("broken") end
+                return listed[query.itemId] or {}
+            end },
+        Scan = { GetScanStats = function() return { LastScan = updated, ImageUpdated = updated } end },
+        DecodeLink = function(l) return "item", 15260, tonumber(l:match("item:%d+:%d*:%d*:%d*:%d*:%d*:(%-?%d+)")) or 0 end,
+    }
     local ns = load()
-    eq(ns.AuctionPrice(link(2318), 2318), 40)
-    eq(ns.AuctionPrice(link(2447), 2447), 60)
-    ns.db.maxAge = 7
-    eq(ns.AuctionPrice(link(2318), 2318), nil)
-    eq(ns.AuctionPrice(link(2447), 2447), nil)     -- Auctionator doesn't know the age: over 21 days
-    ns.db.maxAge = 9
-    eq(ns.AuctionPrice(link(2318), 2318), 40)
+    asked = 0
+    ns.db.source = "auctioneer"
+    local price, source, age = ns.AuctionPrice(link(2318), 2318)
+    eq(price, 60) eq(source.key, "auctioneer") eq(age, 2)    -- 100 and 60 and 60 each: the cheapest, seen last
+    eq(ns.PriceQuote(link(2318), 2318).at, clock - 2 * day)
+    local before = asked
+    ns.AuctionPrice(link(2318), 2318)
+    eq(asked, before)                                        -- kept until Auctioneer saves something new
+    listed[2318] = { { clock, 1, 45 } }
+    eq(ns.AuctionPrice(link(2318), 2318), 60)
+    updated = clock
+    eq(ns.AuctionPrice(link(2318), 2318), 45)
+    -- nothing with a buyout listed, or the listings can't be read: the market value, of no known age
+    price, source, age = ns.AuctionPrice(link(2447), 2447)
+    eq(price, 90) eq(age, nil)
+    eq(ns.AuctionPrice(link(9999), 9999), 90)
+    eq(ns.AuctionPrice(link(6450), 6450), 90)
+    -- an item with a random ending asks for that ending only, or for its market value when it can't be told
+    C_Item = { GetItemNameByID = function() return "Stone Hammer" end }
+    listed[15260] = { { clock, 1, 500 } }
+    local tiger = "|cff1eff00|Hitem:15260::::::1180:|h[Stone Hammer of the Tiger]|h|r"
+    eq(ns.AuctionPrice(tiger, 15260), 500) eq(ending, 1180)
+    before = asked
+    eq(ns.AuctionPrice("|cff1eff00|Hitem:15260::::::::|h[Stone Hammer of the Bear]|h|r", 15260), 90)
+    eq(asked, before)
+    -- an Auctioneer that can't list: as before
+    AucAdvanced = { API = { GetMarketValue = function() return 90 end } }
+    eq(ns.AuctionPrice(link(2318), 2318), 90)
+    AucAdvanced, C_Item, clock = nil, nil, nil
 end)
 
 test("works with no pricing addon", function()
@@ -5724,7 +5778,6 @@ test("a row's tooltip says its price and why it is where it is; the window says 
     world() haul()
     clock = 1000000
     local ns = load()
-    ns.db.maxAge = 1
     local day = 86400
     local now = clock
     Auctionator.API.v1.GetAuctionPriceByItemLink = function() return 10058 end
@@ -5755,8 +5808,9 @@ test("a row's tooltip says its price and why it is where it is; the window says 
     ns.db.minGain = 0
     Auctionator.API.v1.GetAuctionAgeByItemLink = function() return 4 end
     words = said()
-    assert(words:find("4 days ago (too old)", 1, true), words)
-    assert(words:find("the auction price is older than your 1 day limit", 1, true), words)
+    assert(words:find("Auctionator: 1g each, 4 days ago", 1, true), words)
+    assert(words:find("Auction: it earns 13s more than a vendor.", 1, true), words)  -- old, and still used
+    assert(not words:find("too old", 1, true), words)
     Auctionator.API.v1.GetAuctionPriceByItemLink = function() return nil end
     assert(said():find("no auction price was found", 1, true), said())
     row.noAuction = true
