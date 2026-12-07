@@ -50,6 +50,7 @@ function ns.LoadHistory(saved)
             end
         end
     end
+    ns.SplitMountTraining(data)
     return data
 end
 

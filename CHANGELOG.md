@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.2
+
+- **Mount training** is listed on its own on the **Spending** page, apart from **Training**.
+
 ## 0.13.1
 
 - With Auctioneer, the lowest buyout from its latest scan counts, not its market value, and its age is shown.

@@ -23,6 +23,8 @@ ns.spendCategories = {
     { key = "travel", label = "Flights" },
     { key = "mail", label = "Mail and COD" },
     { key = "other", label = "Other" },
+    -- last, so that the others keep their colours
+    { key = "mounttraining", label = "Mount training" },
 }
 ns.earnCategories = {
     { key = "loot", label = "Loot" },
@@ -110,7 +112,7 @@ local function plain(v)
     return v
 end
 
-local AT_NPC = { vendor = true, repairs = true, training = true, travel = true }
+local AT_NPC = { vendor = true, repairs = true, training = true, mounttraining = true, travel = true }
 
 local function listSpend(category, copper, what)
     local list = ns.history.spends
@@ -118,6 +120,30 @@ local function listSpend(category, copper, what)
         z = ns.Zone(), at = AT_NPC[category] and plain(UnitName and UnitName("npc")) or nil }
     while #list > ns.SPENDS_KEPT do
         table.remove(list, 1)
+    end
+end
+
+-- The riding skill, by the name the trainer lists it under (English names: "Apprentice Riding", "Horse Riding" ...).
+local function isRiding(name)
+    return type(name) == "string"
+        and (name:find("Riding$") or name:find("Piloting$") or name:find("Horsemanship$")) ~= nil
+end
+
+-- Riding bought before it had its own category was noted as training. What the list names is moved over, in the
+-- list and in its day's sums.
+function ns.SplitMountTraining(data)
+    for _, e in ipairs(data.spends) do
+        if e.k == "training" and isRiding(e.w) then
+            e.k = "mounttraining"
+            local char = data.chars[e.c]
+            local entry = char and char.ledger and char.ledger[date("%Y-%m-%d", e.t)]
+            local copper = entry and math.min(e.v, entry.spent.training or 0) or 0
+            if copper > 0 then
+                local rest = entry.spent.training - copper
+                entry.spent.training = rest > 0 and rest or nil
+                entry.spent.mounttraining = (entry.spent.mounttraining or 0) + copper
+            end
+        end
     end
 end
 
@@ -531,8 +557,10 @@ local function boughtBack(index)
 end
 
 local function trained(index)
-    local name = GetTrainerServiceInfo and GetTrainerServiceInfo(index)
-    ns.NoteSpend("training", plain(name), GetTrainerServiceCost and (GetTrainerServiceCost(index)) or nil)
+    local name = plain(GetTrainerServiceInfo and GetTrainerServiceInfo(index))
+    local category = isRiding(name) and "mounttraining" or "training"
+    ns.Reason({ kind = "spent", category = category })
+    ns.NoteSpend(category, name, GetTrainerServiceCost and (GetTrainerServiceCost(index)) or nil)
 end
 
 local function flew(index)
@@ -610,7 +638,6 @@ function ns.StartLedger()
     hook(C_AuctionHouse, "PlaceBid", bid)
     hook(C_AuctionHouse, "ConfirmCommoditiesPurchase", boughtCommodity)
     hook(_G, "RepairAllItems", function() ns.Reason({ kind = "spent", category = "repairs" }) end)
-    hook(_G, "BuyTrainerService", function() ns.Reason({ kind = "spent", category = "training" }) end)
     hook(C_AuctionHouse, "PostItem", function(...) open.postedAt = time() posted(...) end)
     hook(C_AuctionHouse, "PostCommodity", function(...) open.postedAt = time() posted(...) end)
     hook(C_AuctionHouse, "CancelAuction", function()

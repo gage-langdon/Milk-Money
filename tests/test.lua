@@ -5452,6 +5452,27 @@ test("each purchase is listed with what it was for; a name is never guessed", fu
     clock = nil
 end)
 
+test("mount training is listed apart from training, also what was noted before", function()
+    local ns = spendWorld()
+    GetTrainerServiceInfo = function() return "Apprentice Riding" end
+    ns.fire("TRAINER_SHOW") BuyTrainerService(1) pay(ns, -1000) ns.fire("TRAINER_CLOSED")
+    eq(spends(ns), "Mount training/Apprentice Riding/1000")
+    eq(ledgerText(ns), "spent:mounttraining=1000 earned:")
+    local list = ns.Slices({ training = 1, mounttraining = 2, other = 3 }, ns.spendCategories)
+    eq(list[2].label, "Mount training") assert(list[2].color)
+    -- noted as training by an earlier version: moved over, in the list and in the day's sums, once
+    local today = os.date("%Y-%m-%d", clock)
+    ns.CharData().ledger = { [today] = { spent = { training = 1700 }, earned = {}, played = 0, xp = 0 } }
+    local key = ns.history.spends[1].c
+    ns.history.spends = { { t = clock, c = key, k = "training", v = 1000, w = "Horse Riding" },
+        { t = clock, c = key, k = "training", v = 700, w = "Heroic Strike" } }
+    ns.SplitMountTraining(ns.history)
+    ns.SplitMountTraining(ns.history)
+    eq(ledgerText(ns), "spent:mounttraining=1000,training=700 earned:")
+    eq(ns.history.spends[1].k, "mounttraining") eq(ns.history.spends[2].k, "training")
+    clock = nil
+end)
+
 test("spending from before purchases were listed is one row a day; rows always add up to the ring", function()
     local ns = spendWorld()
     local function day(ago) return os.date("%Y-%m-%d", clock - ago * 86400) end

@@ -21,10 +21,11 @@ local rows = {}             -- the row frames, made as they are first needed
 local pages, signature = 1, nil
 local height = nil
 local LEGEND_X = 310
--- The eight categorical colours, in a fixed order, stepped for this dark surface. Text never wears them.
+-- The categorical colours, in a fixed order, stepped for this dark surface; grey is for "Other". Text never wears them.
 local COLORS = {
     { 0.224, 0.529, 0.898 }, { 0.851, 0.349, 0.149 }, { 0.098, 0.620, 0.439 }, { 0.788, 0.522, 0.0 },
-    { 0.835, 0.318, 0.506 }, { 0.047, 0.639, 0.047 }, { 0.565, 0.522, 0.914 }, { 0.902, 0.404, 0.404 },
+    { 0.835, 0.318, 0.506 }, { 0.047, 0.639, 0.047 }, { 0.565, 0.522, 0.914 }, { 0.540, 0.540, 0.520 },
+    { 0.902, 0.404, 0.404 },
 }
 
 local page, ring, middle, middleLabel, empty
@@ -309,10 +310,10 @@ local function build(parent)
         GameTooltip:Hide()
     end)
 
-    for i = 1, 8 do
+    for i = 1, #ns.spendCategories do
         local row = CreateFrame("Frame", nil, page)
         row:SetSize(370, 22)
-        row:SetPoint("TOPLEFT", LEGEND_X, -33 - (i - 1) * 26)
+        row:SetPoint("TOPLEFT", LEGEND_X, -26 - (i - 1) * 25)
         row.key = row:CreateTexture(nil, "ARTWORK")
         row.key:SetSize(10, 10)
         row.key:SetPoint("LEFT", 0, 0)
