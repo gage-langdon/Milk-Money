@@ -3,6 +3,14 @@
 What was published, newest first, with the changelog that went with it. `tools/upload.py` adds an entry after
 each upload it makes. An upload made any other way has to be added by hand.
 
+## 0.13.2
+
+- Uploaded: 2026-12-06, release, file ID 10103501
+
+### Changelog
+
+- **Mount training** is listed on its own on the **Spending** page, apart from **Training**.
+
 ## 0.13.1
 
 - Uploaded: 2026-12-05, release, file ID 10072902
